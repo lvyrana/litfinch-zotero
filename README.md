@@ -1,73 +1,121 @@
+<div align="center">
+
+<img src="icon.svg" alt="研雀 · LitFinch" width="76" height="76">
+
 # 研雀 · LitFinch for Zotero
 
-在 Zotero 的 PDF 旁边读论文：AI 带读摘要和当前页，划词精读、翻译、追问，把读到的内容整理成阅读卡片和单篇汇报。阅读记录保存在自己的电脑；AI 使用个人 API，或通过官方 Codex 登录自己的 ChatGPT 订阅。
+**在 Zotero 的 PDF 旁边精读论文：全文带读、划词精读与页边译文、双语卡片、自测与单篇汇报。**
+阅读记录留在本机，AI 直连个人 API、官方 Codex 订阅或本机模型。
 
-当前版本 **0.10.0**，支持 Zotero 7—10。
+<p>
+  <a href="https://github.com/lvyrana/litfinch-zotero/releases/latest"><img src="https://img.shields.io/badge/version-0.10.0-1E3A5F?style=flat-square" alt="Version 0.10.0"></a>
+  <img src="https://img.shields.io/badge/Zotero-7%E2%80%9310-2F6652?style=flat-square" alt="Zotero 7-10">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-4A5568?style=flat-square" alt="AGPL-3.0-only"></a>
+  <img src="https://img.shields.io/badge/data-local--first-2F6652?style=flat-square" alt="Local-First">
+</p>
 
-[下载安装包](https://github.com/lvyrana/litfinch-zotero/releases/latest) · [版本说明](RELEASE_NOTES.md) · [隐私说明](PRIVACY.md) · [网站与样例](https://papermindapp.com/welcome)
+[下载安装包](https://github.com/lvyrana/litfinch-zotero/releases/latest) · [安装](#安装) · [连接 AI](#连接-ai) · [版本说明](RELEASE_NOTES.md) · [隐私说明](PRIVACY.md) · [网站与样例](https://papermindapp.com/welcome)
 
-<img src="docs/screenshots/reading-card-20261030.png" alt="研雀阅读台：分区标签、按时间排列的带读与追问、底部的带读按钮和输入框" width="390">
+</div>
 
-截图使用合成论文和演示回答，来源见[说明](docs/screenshots/README.md)。
+---
 
-## 能做什么
+<div align="center">
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/workspace-timeline-20261205.png" alt="研雀阅读台时间线：摘要带读、追问与流式回答" width="360">
+      <br><sub><b>时间线带读与追问</b> · 读摘要、读当前页与持续追问按时间沉淀</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/workspace-cards-20261205.png" alt="研雀阅读卡片：中英双语摘录、原文页码回跳与一键存 Zotero 笔记" width="360">
+      <br><sub><b>双语卡片与页码回跳</b> · 划词摘录自动附译文，可一键存入 Zotero 笔记</sub>
+    </td>
+  </tr>
+</table>
+<sub>截图基于 v0.10.0 真实阅读台界面与合成示例论文渲染，来源见<a href="docs/screenshots/README.md">截图说明</a>。</sub>
+</div>
 
-### 带读
+---
 
-- **读摘要**：只用题名和条目摘要，讲清研究问题、样本、做法和主要发现的具体数字。
-- **读当前页**：说明这一页在全文里的作用，按内容块讲清变量、量表、样本、数字和统计方法各意味着什么。
-- **阅读路线**：说明先读哪里、在那里要弄明白什么。
-- 带读、精读和追问时，期刊论文通常整篇发给 AI，它能对照全文回答；回答长短跟着问题走，讲解性问题讲透。
-- 回答边生成边显示，可以随时停止；只有完整的回答会保存。
-- 带读结果和提问按时间排成一条记录，新的不覆盖旧的。读完一页直接在下面追问，AI 知道刚才讲的是哪一页。
-- 输入框可以用 macOS 的系统听写口述提问。
+## 核心能力
 
-### 划词
+| 模块 | 解决的问题 | 关键特点 |
+|---|---|---|
+| **全文带读** | 读新论文抓不住重点，或翻页追问时模型丢失上下文 | 读摘要、读当前页、阅读路线与追问合为一条时间线，期刊论文通常对照全文回答 |
+| **划词精读与翻译** | 普通翻译浮窗关掉即丢，正文画线又显得杂乱 | 精读 200—300 字讲透术语与论证；译文可存为页边便签（正文不画线）或双语卡片 |
+| **卡片与自测** | 读完记不住，回找原文费时间 | 卡片独立成栏，支持编辑与「第 N 页 ↗」回跳原文；AI 出理解题并按原文核对 |
+| **单篇汇报** | 组会或综述前重新翻笔记拼凑材料 | 按「背景 / 方法 / 发现 / 局限与启发」归类整理，一键存为 Zotero 子笔记 |
 
-在 PDF 中选中文字，浮窗下方会出现研雀的按钮：
+### 带读与追问
 
-- **精读这段**：约 200—300 字，解释这段在讲什么、关键术语，以及它在论证里的作用。
-- **翻译**：译文显示在原文下方，不打开侧栏。可以复制，也可以「存为批注」：在页面外侧页边放一个便签，与段落第一行对齐，译文写在评论里，正文不画线；之后可用 Zotero 的「从批注添加笔记」合成一条笔记。已经装了其他翻译插件时，可以在设置里隐藏这个按钮。
-- **带入追问**：把选段带到阅读台的输入框，接着问。
-- **存为卡片**：保存原文和页码，并自动附上中文译文。翻译插件的结果关掉就没了，存成卡片后可以随时回看。
+- **读摘要**：仅使用题名与条目摘要，交代研究问题、样本、做法与主要发现的具体数字。
+- **读当前页**：说明本页在全文中的作用，逐块拆解变量、量表、样本量与统计方法。
+- **阅读路线**：给出先读位置及每一处需要弄清的问题。
+- **一条时间线**：带读结果与追问按时间排列，新回答不覆盖旧记录；回答边生成边显示，可随时停止，仅完整回答落盘。输入框支持 macOS 系统听写口述。
+
+### 划词操作
+
+在 Zotero PDF 阅读器中选中文字，浮窗下方出现四个操作：
+
+- **精读这段**：约 200—300 字解释段落含义、关键术语与论证作用。
+- **翻译**：译文直接显示在原文下方，不打开侧栏；支持复制与**存为批注**（在页面外侧页边放置便签并与段落首行对齐，正文不画线，后续可用 Zotero「从批注添加笔记」汇总）。若已安装其他翻译插件，可在设置中隐藏此按钮。
+- **带入追问**：将选段带入阅读台输入框，光标自动聚焦，直接继续提问。
+- **存为卡片**：保存原文与页码并自动附带中文译文，便于长期回看。
 
 ### 卡片、自测与汇报
 
-- 阅读台分为「阅读 · 卡片 · 自测 · 汇报」四栏。卡片集中在「卡片」一栏。
-- 卡片可以直接在卡片里编辑；点右上角的「第 N 页 ↗」回到 PDF 原处。
-- **自测**：AI 出一道需要理解的题，核对你的回答并给出原文页码。
-- **汇报**：把带读结果或卡片送进「背景 / 方法 / 发现 / 局限与启发」，整理成单篇汇报。
-- 卡片和汇报都可以存为 Zotero 子笔记，跟随 Zotero 自己的同步设置。
+- 阅读台分为「阅读 · 卡片 · 自测 · 汇报」四栏。卡片支持直接编辑，点右上角「第 N 页 ↗」跳回 PDF 原处。
+- **自测**：围绕论文内容出理解题，核对回答并标出原文页码。
+- **汇报**：从带读或卡片一键送入四类框架，卡片与汇报均可存为 Zotero 子笔记，跟随 Zotero 自身同步设置。
+
+---
 
 ## 安装
 
-1. 在 [Releases](https://github.com/lvyrana/litfinch-zotero/releases/latest) 下载 `papermind-connector.xpi`。
-2. Zotero →「工具」→「插件」→ 右上角齿轮 →「从文件安装插件」，选择下载的文件。
-3. 打开一篇带 PDF 的文献，点击顶部工具栏的「研雀」打开阅读台。
+### 方式一：通过 Zotero 中文社区插件市场安装（推荐）
 
-也可以右键文献，选「用研雀精读」打开阅读台。
+已在 Zotero 中安装中文社区插件市场（Add-ons Market）时，打开插件市场搜索 **`研雀`** 或 **`LitFinch`**（条目 `lvyrana@litfinch-zotero`），直接安装并接收后续更新。
 
-升级直接安装新版本即可，原来的阅读记录会保留。想额外备份时，复制 Zotero 配置目录里的 `papermind-reading/` 文件夹。
+### 方式二：从 GitHub Releases 手动安装
+
+1. 在 [Releases](https://github.com/lvyrana/litfinch-zotero/releases/latest) 下载最新 `papermind-connector.xpi`。
+2. 打开 Zotero，进入 **工具 → 插件 → 右上角齿轮 → 从文件安装插件**，选择下载的 `.xpi` 文件。
+3. 打开任意带 PDF 的文献，点击顶部工具栏「研雀」或右键文献选择「用研雀精读」即可打开阅读台。
+
+> 升级时直接安装新版本即可，原有本机阅读记录自动保留。如需手动备份，复制 Zotero 配置目录中的 `papermind-reading/` 文件夹。
+
+---
 
 ## 连接 AI
 
-在阅读台点「连接 AI」或「设置」，也可以在 **Zotero → 设置 → 研雀** 里设置。
+在阅读台点击「连接 AI / 设置」，或进入 **Zotero → 设置 → 研雀** 完成配置：
 
-- **个人 API**（OpenAI 兼容接口）：填写接口地址（包含服务要求的 `/v1` 等路径）和密钥，点「获取可用模型」，分别选择精读模型和翻译模型，也可以手动填写模型名。翻译只处理选中的文字，可以选一个便宜的普通文本模型；留空则沿用精读模型。密钥保存在 Zotero 本机的登录凭据存储中，不写进偏好设置。
-- **Codex · ChatGPT 订阅**：先安装[官方 Codex CLI](https://learn.chatgpt.com/docs/cli)，选择 Codex，点「使用 ChatGPT 登录」，在 OpenAI 官方网页完成登录。额度按本人订阅计算。
-- **本机模型**：填写 `localhost`、`127.0.0.1` 或 `[::1]` 的 OpenAI 兼容地址。远程服务须使用 HTTPS。
+| 连接方式 | 适用人群 | 凭据与计费 | 配置要点 |
+|---|---|---|---|
+| **个人 API**（OpenAI 兼容） | 自备任意 OpenAI / 兼容中转或云厂商 Key | 密钥存 Zotero 本机登录凭据库，不写偏好设置 | 填接口地址（含 `/v1`）与密钥，点「获取可用模型」；可为精读和翻译分别指定模型（翻译留空则沿用精读模型） |
+| **Codex · ChatGPT 订阅** | 已有 ChatGPT Plus / Pro 订阅 | 通过官方网页登录，额度按个人订阅计算 | 先安装[官方 Codex CLI](https://learn.chatgpt.com/docs/cli)，选择 Codex 并点击「使用 ChatGPT 登录」 |
+| **本机模型**（Ollama 等） | 注重全离线或内网环境 | 完全运行在本机 | 填写 `localhost`、`127.0.0.1` 或 `[::1]` 的 OpenAI 兼容地址；远程接口强制 HTTPS |
 
-设置里还有两个开关：「划词时显示『翻译』按钮」和「划词存卡片时自动附中文译文」。
+设置中另提供两项独立开关：**划词时显示「翻译」按钮**、**划词存卡片时自动附中文译文**。
+
+---
 
 ## 数据与隐私
 
-- PDF 文件留在 Zotero，不会上传。点击 AI 操作时，只把这一次需要的文字（题名、摘要、当前页、选段和论文文字，期刊论文通常是全文文字）直接发给你配置的服务，研雀服务器不经手。
-- 卡片、带读、对话、自测和汇报保存在 Zotero 配置目录的 `papermind-reading/`。
-- 在阅读台「设置」中可以导出本篇完整阅读记录，换电脑后打开同一条目再恢复。导出文件不含密钥、登录凭据或 PDF。
+| 数据去向 | 具体范围 |
+|---|---|
+| **始终留在本机** | PDF 原文件、API 密钥与登录凭据、所有卡片/带读/对话/自测/汇报（存放在 Zotero 配置目录 `papermind-reading/`） |
+| **直发所选 AI 服务** | 仅在点击 AI 操作时发送当次所需文字（读摘要只发题名与摘要；划词翻译只发选段；带读与追问通常发送论文全文文字，研雀服务器不经手） |
 
-详见[隐私说明](PRIVACY.md)。
+在阅读台「设置」中可导出单篇完整阅读记录，换机后打开同一条目恢复；导出文件不含密钥、登录凭据或 PDF。详情见[隐私说明](PRIVACY.md)。
 
-## 开发
+---
+
+## 开发与测试
+
+<details>
+<summary>展开查看本地单元测试、浏览器回归与 XPI 打包校验命令</summary>
 
 ```bash
 npm ci --ignore-scripts
@@ -77,8 +125,16 @@ bash build.sh
 node scripts/check-package.mjs papermind-connector.xpi
 ```
 
-浏览器回归锁定 Playwright 1.62.1，可通过 `PAPERMIND_CHROMIUM_EXECUTABLE` 指定已安装的 Chrome，也可执行 `npx playwright install chromium` 安装测试浏览器。GitHub Actions 运行单元测试、侧栏 / 阅读台 / AI 设置三组浏览器回归、构建和安装包检查。浏览器回归使用合成文献和模拟的服务响应；真实 Zotero 安装与个人账号验收另行记录。
+浏览器回归锁定 Playwright `1.62.1`，可通过环境变量 `PAPERMIND_CHROMIUM_EXECUTABLE` 指定本机已安装的 Chrome/Chromium，或运行 `npx playwright install chromium`。GitHub Actions 自动运行单元测试、侧栏 / 阅读台 / AI 设置三组浏览器回归、构建与安装包校验。浏览器回归采用合成文献与模拟服务响应；真实 Zotero 安装与个人账号验收另行记录。
+
+</details>
+
+---
+
+<div align="center">
 
 [使用支持](SUPPORT.md) · [安全反馈](SECURITY.md) · [历史变更](CHANGELOG.md) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
-许可：**AGPL-3.0-only**，见 [LICENSE](LICENSE)。
+许可协议：**AGPL-3.0-only**，详见 [LICENSE](LICENSE)。
+
+</div>
