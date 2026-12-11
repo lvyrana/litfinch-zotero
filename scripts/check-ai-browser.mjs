@@ -16,7 +16,7 @@ try {
   await page.setContent('<main id="settings" style="font:15px system-ui;line-height:1.6;padding:20px"></main>')
   await page.evaluate(() => {
     const prefs = window.__prefs = new Map(), logins = window.__logins = [], requests = window.__requests = []
-    window.PaperMind = { codex: { stop: async () => {}, models: async () => [{ model: 'synthetic-codex' }] } }
+    window.PaperMind = {}
     window.Zotero = { Prefs: { get: key => prefs.get(key), set: (key, value) => prefs.set(key, value) } }
     window.Services = { logins: { findLogins: base => logins.filter(x => x.hostname === base), addLoginAsync: async entry => logins.push(entry), modifyLogin: (old, entry) => logins.splice(logins.indexOf(old), 1, entry), removeLogin: entry => logins.splice(logins.indexOf(entry), 1) } }
     window.Components = { interfaces: {}, Constructor: function () { return function (hostname, _, realm, username, password) { Object.assign(this, { hostname, password }) } } }
@@ -87,17 +87,8 @@ try {
   await page.getByText('密钥格式无效：请复制完整密钥，避免中文、内部空白或换行。当前已存密钥未修改。', { exact: true }).waitFor()
   assert.equal(await page.evaluate(() => __logins[0].password), 'synthetic-test-key')
   assert.equal(await page.getByLabel('个人 API 密钥', { exact: false }).inputValue(), '')
-  await page.getByLabel('连接方式').selectOption('codex')
-  assert.equal(await page.getByLabel('精读模型', { exact: true }).inputValue(), '')
-  assert.equal(await page.getByLabel('翻译模型（留空使用精读模型）', { exact: true }).inputValue(), '')
+  assert.deepEqual(await page.getByLabel('连接方式').locator('option').evaluateAll(nodes => nodes.map(n => n.value)), ['none', 'api'])
+  await page.getByLabel('连接方式').selectOption('none')
   await page.getByText('连接方式已更改，请保存并检查连接。', { exact: true }).waitFor()
-  await page.getByRole('button', { name: '使用 ChatGPT 登录', exact: true }).waitFor()
-  await page.screenshot({ path: join(artifacts, 'codex-settings.png') })
-  const beforeCodex = await page.evaluate(() => __requests.length)
-  await page.getByRole('button', { name: '获取可用模型', exact: true }).click()
-  await page.getByText('已获取 1 个模型；分别选择后保存连接。', { exact: true }).waitFor()
-  await page.getByLabel('从列表选择精读模型', { exact: true }).selectOption('synthetic-codex')
-  assert.equal(await page.getByLabel('精读模型', { exact: true }).inputValue(), 'synthetic-codex')
-  assert.equal(await page.evaluate(() => __requests.length), beforeCodex)
   console.log('Personal AI settings browser checks passed. Synthetic data; no provider call. Screenshots: ' + artifacts)
 } finally { await browser.close() }

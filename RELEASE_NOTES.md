@@ -1,21 +1,20 @@
-# 研雀 · LitFinch 0.10.0：一条时间线、读全文、译文存批注
+# 研雀 · LitFinch 0.10.1：纯 HTTP API 精简版与 GitHub 自动更新
 
-本版把带读和对话合成一条记录，让 AI 读完整篇论文再回答，并让划词译文能留下来。
+本版聚焦安全与可维护性精简：移除本地外部进程调用和历史默认服务器地址，并将自动更新全面迁移到 GitHub Releases。
 
-- **一条时间线**：读摘要、读当前页、阅读路线、划词精读和提问按时间排列，新的不再覆盖旧的。读完一页直接在下面追问，AI 知道刚才讲的是哪一页。三个带读按钮移到输入框上方。
-- **卡片单独一栏**：顶部分为「阅读 · 卡片 · 自测 · 汇报」，存过的卡片一点就能看到。
-- **AI 读整篇论文**：带读、精读和追问时，期刊论文通常整篇发送、不再截断，AI 也知道你此刻停在哪一页（读摘要只发题名和摘要，划词翻译只发选段）。超长文档按当前页、首尾页和关键词挑页；模型放不下全文时自动改用挑页。这类请求的输入会比上一版多（14 页论文约 2 万多 tokens）。
-- **回答更有内容**：提示词重写：每句带具体信息，不复述、不写套话，讲解性问题讲透，单次最长约 1000 字；可按「说具体点」「太难了」调整深浅。回答中不再标页码。
-- **译文可以留下来**：划词翻译的卡片新增「复制」和「存为批注」。存为批注会在页面外侧页边放一个便签，与段落第一行对齐，译文写在评论里，正文不画线；需要时用 Zotero 的「从批注添加笔记」合成一条笔记。
-- **口述更顺手**：「带入追问」后光标自动进输入框，可直接用系统听写；AI 会按意思理解语音转写的错别字。
-- 升级沿用原插件身份和本机阅读记录；上一版那条单独的带读结果会并入时间线。
+- **统一为纯 HTTP API 模式**：移除内置的 Codex CLI (`Subprocess`) 外部进程调用模块与相关设置项，插件不再在用户电脑上启动任何外部程序。支持任意 OpenAI 兼容 HTTPS 接口以及本机模型（`localhost` / `127.0.0.1` / `[::1]`）。
+- **移除硬编码开发者服务器地址**：清空 `DEFAULT_BASE` 默认服务器地址，插件默认纯本地运行，不再默认指向 `papermindapp.com`；保留显式配置的自建服务兼容能力。
+- **自动更新迁移至 GitHub Releases 并兼容 Zotero 10**：`manifest.json` 中的 `homepage_url` 改为 GitHub 仓库，`update_url` 改为指向 GitHub Releases 托管的 `updates.json`（含 SHA-256 校验），兼容上限更新为 `10.*`。
+- **补全英文文档**：新增 [README.en.md](https://github.com/lvyrana/litfinch-zotero/blob/main/README.en.md)，与中文文档互相切换。
+- **平滑升级**：沿用原有插件 ID 与本机阅读记录目录 `papermind-reading/`；此前使用个人 API 的配置自动保留，此前使用 Codex CLI 的用户请在设置中改用个人 API。
 
-下载附件 `papermind-connector.xpi`，在 Zotero「工具 → 插件 → 齿轮 → 从文件安装插件」中安装。已安装旧版本的用户需手动下载本版升级。
+下载附件 `papermind-connector.xpi`，在 Zotero「工具 → 插件 → 齿轮 → 从文件安装插件」中安装。安装 0.10.1 及之后版本可自动接收来自 GitHub Releases 的更新。
 
-## 已验证
+## English Summary
 
-macOS / Zotero 10.0.6 本机安装并日常使用通过。单元测试 133 项与阅读台、侧栏、AI 设置三组浏览器回归通过，覆盖时间线顺序与追问历史、旧记录并入、整篇发送与挑页回退、错误识别、存为批注。本版改动经独立复查，发现的问题已修复并复验。
+- **Pure HTTP API only**: Removed the local Codex CLI (`Subprocess`) integration; the plugin no longer spawns external processes.
+- **No default developer server**: Cleared the hardcoded `papermindapp.com` default base URL and homepage URL.
+- **GitHub Releases auto-update & Zotero 10**: Migrated `update_url` to GitHub Releases (`updates.json` with SHA-256 hash) with `strict_max_version` set to `10.*`.
+- **English documentation**: Added [README.en.md](https://github.com/lvyrana/litfinch-zotero/blob/main/README.en.md).
 
-回答效果随所选服务和模型变化；Windows/Linux 原生使用尚未验证。已知限制：页边距不足约 26pt 的 PDF 上便签可能与正文重叠；同一行存两段译文时两个便签图标重合（批注栏中两条都可见）。
-
-[安装与连接](https://github.com/lvyrana/litfinch-zotero#安装) · [隐私说明](https://github.com/lvyrana/litfinch-zotero/blob/main/PRIVACY.md) · [历史版本](https://github.com/lvyrana/litfinch-zotero/releases)
+[安装与连接](https://github.com/lvyrana/litfinch-zotero#安装) · [English README](https://github.com/lvyrana/litfinch-zotero/blob/main/README.en.md) · [隐私说明](https://github.com/lvyrana/litfinch-zotero/blob/main/PRIVACY.md) · [历史版本](https://github.com/lvyrana/litfinch-zotero/releases)

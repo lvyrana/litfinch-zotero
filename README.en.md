@@ -1,0 +1,114 @@
+<div align="center">
+
+<img src="icon.svg" alt="LitFinch for Zotero" width="76" height="76">
+
+# LitFinch for Zotero (研雀)
+
+<p><a href="README.md">中文</a> · <b>English</b></p>
+
+**Deep-read papers beside your PDF in Zotero: full-paper guided reading, selection deep-read and margin translation notes, bilingual cards, self-quizzes, and single-paper briefs.**
+All reading records stay local; AI connects directly to your personal API or local model.
+
+<p>
+  <a href="https://github.com/lvyrana/litfinch-zotero/releases/latest"><img src="https://img.shields.io/badge/version-0.10.1-1E3A5F?style=flat-square" alt="Version 0.10.1"></a>
+  <img src="https://img.shields.io/badge/Zotero-7%E2%80%9310-2F6652?style=flat-square" alt="Zotero 7-10">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-4A5568?style=flat-square" alt="AGPL-3.0-only"></a>
+  <img src="https://img.shields.io/badge/data-local--first-2F6652?style=flat-square" alt="Local-First">
+</p>
+
+[Download XPI](https://github.com/lvyrana/litfinch-zotero/releases/latest) · [Install](#installation) · [Connect AI](#connect-ai) · [Release Notes](RELEASE_NOTES.md) · [Privacy](PRIVACY.md) · [Support](SUPPORT.md)
+
+</div>
+
+---
+
+<div align="center">
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/workspace-timeline-20261205.png" alt="LitFinch reading workspace timeline" width="360">
+      <br><sub><b>Unified Timeline</b> · Abstract reading, page walkthroughs, and follow-up questions in one chronological thread</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/workspace-cards-20261205.png" alt="LitFinch bilingual reading cards" width="360">
+      <br><sub><b>Bilingual Cards & Page Jump</b> · Saved excerpts with automatic translations, page links, and one-click Zotero note export</sub>
+    </td>
+  </tr>
+</table>
+<sub>Screenshots rendered from the real reading workspace UI using synthetic sample papers. See <a href="docs/screenshots/README.md">docs/screenshots/README.md</a>.</sub>
+</div>
+
+---
+
+## Core Features
+
+| Module | What It Solves | Highlights |
+|---|---|---|
+| **Full-Paper Guided Reading** | Missing the main thread or losing context when flipping pages | Abstract walkthrough, current-page breakdown, reading map, and follow-up Q&A live in a single timeline; journal-length papers are read in full |
+| **Selection Deep-Read & Translation** | Popup translations disappear once closed; heavy highlights clutter the PDF | Concise deep-read explanations of terms and arguments; save translations as outer-margin sticky notes (no text highlighting) or bilingual cards |
+| **Cards & Self-Quiz** | Hard to retain key evidence and jump back to the exact page | Dedicated editable card tab with `Page N ↗` jump links; comprehension quiz checked strictly against the paper |
+| **Single-Paper Brief** | Scrambling to assemble notes before lab meetings or reviews | Organize takeaways into Background / Methods / Findings / Limitations & Insights and export to a Zotero child note |
+
+---
+
+## Installation
+
+### Option 1: Install from GitHub Releases
+
+1. Download the latest `papermind-connector.xpi` from [GitHub Releases](https://github.com/lvyrana/litfinch-zotero/releases/latest).
+2. In Zotero, open **Tools → Plugins → gear icon → Install Plugin From File…**, then select the downloaded `.xpi`.
+3. Open any item with a PDF and click **LitFinch** in the toolbar (or right-click an item to open the reading workspace).
+
+Automatic updates are delivered directly via GitHub Releases (`updates.json` with SHA-256 verification) for Zotero 7–10.
+
+### Option 2: Zotero Chinese Community Add-ons Market
+
+If you use the Zotero Chinese Community Add-ons Market, search for **`LitFinch`** or **`研雀`** (`lvyrana@litfinch-zotero`) to install and update directly.
+
+> Upgrading keeps your existing plugin ID and local reading records automatically. To back up manually, copy the `papermind-reading/` folder inside your Zotero profile directory.
+
+---
+
+## Connect AI
+
+Open **Settings** in the LitFinch reading pane, or go to **Zotero → Settings → 研雀 (LitFinch)**:
+
+| Connection Mode | Best For | Credentials & Billing | Setup Notes |
+|---|---|---|---|
+| **Personal API** (OpenAI-compatible) | Any OpenAI-compatible API endpoint or proxy key | Stored in Zotero's local Login Manager (never written to plain prefs) | Enter your HTTPS Base URL (including `/v1`) and API key, click **Fetch Available Models**, and optionally pick separate models for reading and translation |
+| **Local Model** (Ollama, LM Studio, etc.) | Offline or private local setups | Runs completely on your machine | Enter an HTTP loopback URL (`localhost`, `127.0.0.1`, or `[::1]`); remote endpoints strictly require HTTPS |
+
+---
+
+## Data & Privacy
+
+| Destination | Scope |
+|---|---|
+| **Always stays local** | Original PDF files, API keys (Zotero Login Manager), and all reading cards, chats, quizzes, and briefs (`papermind-reading/` in your Zotero profile) |
+| **Sent directly to your chosen AI endpoint** | Only the text required for the action you click (title + abstract for abstract reading; selected text for translation; paper text layer for guided reading and Q&A). No developer server sits in the middle and no external CLI subprocess is spawned |
+
+You can export and restore per-paper reading backups (JSON, excluding credentials and PDFs) from the workspace settings. See [PRIVACY.md](PRIVACY.md) for full details.
+
+---
+
+## Development & Verification
+
+```bash
+npm ci --ignore-scripts
+npm test
+npm run test:browser
+bash build.sh
+node scripts/check-package.mjs papermind-connector.xpi
+```
+
+GitHub Actions automatically runs unit tests, Playwright browser checks, XPI packaging, and release publishing with SHA-256 update manifests.
+
+---
+
+<div align="center">
+
+[Support](SUPPORT.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [Third-Party Notices](THIRD_PARTY_NOTICES.md) · [中文文档](README.md)
+
+License: **AGPL-3.0-only** — see [LICENSE](LICENSE).
+
+</div>

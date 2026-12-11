@@ -40,22 +40,27 @@ const win = {
   URL,
 }
 
+test('defaults to no hardcoded remote server URL', () => {
+  assert.equal(PaperMind.DEFAULT_BASE, '')
+  assert.equal(PaperMind.getBaseURL(), '')
+})
+
 test('parses the personal link into origin and UUID v4', () => {
   assert.deepEqual(
-    { ...PaperMind.parsePersonalLink(win, `https://papermindapp.com/?uid=${validUid}`) },
-    { base: 'https://papermindapp.com', uid: validUid },
+    { ...PaperMind.parsePersonalLink(win, `https://selfhost.example.test/?uid=${validUid}`) },
+    { base: 'https://selfhost.example.test', uid: validUid },
   )
 })
 
 test('rejects a link without a valid UUID v4', () => {
   assert.throws(
-    () => PaperMind.parsePersonalLink(win, 'https://papermindapp.com/?uid=123'),
+    () => PaperMind.parsePersonalLink(win, 'https://selfhost.example.test/?uid=123'),
     /设备 ID/,
   )
 })
 
 test('uses only the device header after configuration', () => {
-  prefs.set(PaperMind.PREF_BASE, 'https://papermindapp.com')
+  prefs.set(PaperMind.PREF_BASE, 'https://selfhost.example.test')
   prefs.set(PaperMind.PREF_UID, validUid)
   prefs.set(PaperMind.PREF_CONFIG_VERSION, PaperMind.CONFIG_VERSION)
 
@@ -67,7 +72,7 @@ test('uses only the device header after configuration', () => {
 })
 
 test('migrates v0.2 configuration without making the user reconnect', () => {
-  prefs.set(PaperMind.PREF_BASE, 'https://papermindapp.com')
+  prefs.set(PaperMind.PREF_BASE, 'https://selfhost.example.test')
   prefs.set(PaperMind.PREF_UID, validUid)
   prefs.set(PaperMind.LEGACY_PREF_USERNAME, 'papermind')
   prefs.set(PaperMind.LEGACY_PREF_PASSWORD, 'old-secret')
@@ -82,7 +87,7 @@ test('migrates v0.2 configuration without making the user reconnect', () => {
 
 test('opens Zotero imports explicitly as saved library papers', () => {
   assert.equal(
-    PaperMind.buildReadingUrl('https://papermindapp.com', 42, validUid),
-    `https://papermindapp.com/paper/42?library=1&uid=${validUid}`,
+    PaperMind.buildReadingUrl('https://selfhost.example.test', 42, validUid),
+    `https://selfhost.example.test/paper/42?library=1&uid=${validUid}`,
   )
 })

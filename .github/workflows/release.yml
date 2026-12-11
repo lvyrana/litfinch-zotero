@@ -36,12 +36,13 @@ jobs:
         run: |
           bash build.sh
           unzip -t papermind-connector.xpi
+          node scripts/generate-updates.mjs papermind-connector.xpi updates.json
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" papermind-connector.xpi \
+          gh release create "${GITHUB_REF_NAME}" papermind-connector.xpi updates.json \
             --title "研雀 · LitFinch ${GITHUB_REF_NAME}" \
             --notes-file RELEASE_NOTES.md \
             --latest

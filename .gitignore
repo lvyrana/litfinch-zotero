@@ -1,8 +1,9 @@
 .DS_Store
 *.log
 
-# XPI is produced by build.sh and distributed as a release artifact.
+# XPI and generated update manifests are release artifacts.
 *.xpi
+updates.json
 
 # Trial archives are local distribution artifacts, not source.
 *.zip

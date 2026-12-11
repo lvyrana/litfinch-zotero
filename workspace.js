@@ -56,7 +56,7 @@ var PaperMindWorkspace = {
     const w = this.state(session), win = Zotero.getMainWindow(), text = card.content
     w.translating ||= new Set()
     if (w.translating.has(card) || card.translation || this.mostlyChinese(text)) return
-    if (!manual && (!this.autoTranslate() || !['api', 'codex'].includes(PaperMind.ai?.config?.().mode))) return
+    if (!manual && (!this.autoTranslate() || PaperMind.ai?.config?.().mode !== 'api')) return
     if (text.length > 3000) {
       if (manual) { session.error = '原文超过 3000 字，请缩短卡片后再生成译文。'; this.sidebar.refresh(session) }
       return
@@ -457,7 +457,7 @@ var PaperMindWorkspace = {
     el('strong', '研雀 · 阅读台', line)
     const tools = el('div', null, line)
     // One entry for settings; its label says when AI still needs connecting.
-    const connected = !PaperMind.ai || ['api', 'codex'].includes(PaperMind.ai.config().mode)
+    const connected = !PaperMind.ai || PaperMind.ai.config().mode === 'api'
     button(tools, connected ? '设置' : '连接 AI', () => { const w = this.state(session); w.mode = w.mode === 'settings' ? 'read' : 'settings'; sidebar.refresh(session) }, !session)
       .className = connected ? '' : 'pmw-primary'
     button(tools, '关闭', () => sidebar.toggleWindow(win, false))

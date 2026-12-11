@@ -29,7 +29,7 @@ var PaperMind = {
   PREF_CONFIG_VERSION: 'extensions.papermind.configVersion',
   PREF_LOCAL_ONLY: 'extensions.papermind.localOnly',
   CONFIG_VERSION: 3,
-  DEFAULT_BASE: 'https://papermindapp.com',
+  DEFAULT_BASE: '',
 
   log(msg) {
     Zotero.debug('[papermind] ' + msg)
@@ -199,7 +199,7 @@ var PaperMind = {
     const currentUid = this.getUid()
     const currentBase = this.getBaseURL()
     const link = {
-      value: this.isValidUid(currentUid)
+      value: this.isValidUid(currentUid) && currentBase
         ? `${currentBase}/?uid=${currentUid}`
         : this.DEFAULT_BASE,
     }
@@ -336,9 +336,11 @@ var PaperMind = {
       return
     }
 
-    const needsAccount = web && this.getBaseURL() === this.DEFAULT_BASE && !this.account?.record()
-    if (needsAccount) await this.account?.start(win)
-    if (needsAccount || !await this.ensureConnection(win)) {
+    if (!this.getBaseURL()) {
+      Services.prompt.alert(win, '研雀', '尚未配置自建服务地址。如需连接自建研雀服务，请先在设置中配置连接。')
+      return
+    }
+    if (!await this.ensureConnection(win)) {
       // The account section is hidden in the panel, so say what the browser tab is for.
       if (web && this.account) {
         Services.prompt.alert(win, '研雀', this.account.pending
@@ -453,8 +455,6 @@ async function startup({ rootURI }) {
     scope.PathUtils = PathUtils
     Services.scriptloader.loadSubScript(rootURI + 'account.js', scope)
     PaperMind.account = scope.PaperMindAccount
-    Services.scriptloader.loadSubScript(rootURI + 'codex.js', scope)
-    PaperMind.codex = scope.PaperMindCodex
     Services.scriptloader.loadSubScript(rootURI + 'ai.js', scope)
     PaperMind.ai = scope.PaperMindAI
     if (!PaperMind.isValidUid(Zotero.Prefs.get(PaperMind.PREF_UID, true))) {
@@ -494,7 +494,6 @@ function onMainWindowUnload({ window }) {
 }
 
 function shutdown() {
-  void PaperMind.codex?.stop()
   PaperMind.account?.dispose()
   PaperMind.sidebar?.destroy()
   if (typeof Zotero !== 'undefined') {

@@ -10,9 +10,10 @@ const source = file => readFileSync(new URL(file, import.meta.url), 'utf8')
 test('LitFinch display name keeps the existing installation and update identity', () => {
   const manifest = JSON.parse(source('./manifest.json'))
   assert.equal(manifest.name, '研雀 · LitFinch')
-  assert.equal(manifest.homepage_url, 'https://papermindapp.com')
+  assert.equal(manifest.homepage_url, 'https://github.com/lvyrana/litfinch-zotero')
   assert.equal(manifest.applications.zotero.id, 'papermind-connector@papermind.local')
-  assert.equal(manifest.applications.zotero.update_url, 'https://papermindapp.com/api/zotero-plugin/update.json')
+  assert.equal(manifest.applications.zotero.update_url, 'https://github.com/lvyrana/litfinch-zotero/releases/latest/download/updates.json')
+  assert.equal(manifest.applications.zotero.strict_max_version, '10.*')
 })
 
 test('existing device settings and Login Manager realm survive the display rename', () => {

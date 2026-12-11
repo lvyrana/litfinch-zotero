@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.1 — 移除 Codex CLI 外部进程与默认开发者服务器，自动更新迁至 GitHub Releases — 2026-12-11
+
+症状：插件在自动化安全审查中因两点被标记为中风险（Medium）——`codex.js` 通过 `Subprocess.sys.mjs` 启动本地 `codex` 进程，以及 `bootstrap.js` 硬编码 `DEFAULT_BASE: 'https://papermindapp.com'`；同时旧自动更新源仍指向 `papermindapp.com` 且未提供 Zotero 10 更新条目，文档也缺少英文版。修法：
+- 删除 `codex.js` 与 `scripts/check-codex-protocol.mjs`，从 `bootstrap.js`、`ai.js`、`workspace.js`、`build.sh` 与安装包白名单中彻底移除 Codex CLI 集成，AI 连接统一为纯 HTTP API（远程 HTTPS 或本机 loopback HTTP）；旧配置中若保留 `mode: 'codex'`，加载设置时自动回退到「暂不使用 AI」并拒绝发起请求。
+- 清空 `bootstrap.js` 中的 `DEFAULT_BASE`（改为空字符串），保留显式配置的自建服务支持；未配置自建服务时，默认入口打开本地阅读台，网页端入口不发起网络请求。
+- 将 `manifest.json` 的 `homepage_url` 改为 GitHub 仓库地址，`update_url` 迁至 `https://github.com/lvyrana/litfinch-zotero/releases/latest/download/updates.json`，`strict_max_version` 改为 `10.*`；新增 `scripts/generate-updates.mjs`，在 GitHub Actions 发版时自动生成含精确 SHA-256 校验的 `updates.json` 并随 XPI 一起上传。
+- 新增完整英文文档 `README.en.md`，更新 `README.md`、`PRIVACY.md`、`THIRD_PARTY_NOTICES.md`、`RELEASE_NOTES.md`、`SECURITY.md` 与对应单测、浏览器回归。
+
 ## 未发布 — 公开仓库更名为 litfinch-zotero — 2026-11-15
 
 症状：仓库内容、简介和插件界面已经使用「研雀 · LitFinch」，GitHub 地址仍是 `lvyrana/papermind-zotero`。根因：品牌迁移只更新了产品显示名，没有迁移仓库 slug。修法：公开仓库改为 `lvyrana/litfinch-zotero`，并同步 README、版本说明、隐私、支持和私密安全报告链接；旧 GitHub 地址保留跳转。本次不改插件 ID、0.10.0 版本、XPI 文件名、Release 或本地数据。

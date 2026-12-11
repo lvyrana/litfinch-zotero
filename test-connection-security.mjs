@@ -126,26 +126,26 @@ test('unchanged account import uses its captured token and keeps credentials out
   assert.deepEqual(f.alerts, [])
 })
 
-test('on the official site the reading entry stays in Zotero while the web entry uploads and opens the website', async () => {
-  const f = fixture(), site = 'https://papermindapp.com'
+test('without a configured self-hosted base the reading entry stays in Zotero and web entry makes no request', async () => {
+  const f = fixture()
   let focused = 0
-  f.prefs.set(f.pm.PREF_BASE, site)
+  f.prefs.set(f.pm.PREF_BASE, '')
   f.pm.sidebar = { focusPane: () => focused++ }
-  f.pm.account = { record: () => ({ token: 'synthetic-account-session', account: { data_uid: UID } }) }
   await f.pm.openSelected(f.win)
   assert.deepEqual([focused, f.requests.length, f.urls.length], [1, 0, 0])
   await f.pm.openSelected(f.win, { web: true })
   assert.equal(focused, 1)
-  assert.equal(f.requests.length, 3)
-  assert.deepEqual(f.urls, [`${site}/paper/7?library=1`])
+  assert.equal(f.requests.length, 0)
+  assert.equal(f.urls.length, 0)
+  assert.match(f.alerts.at(-1), /尚未配置自建服务地址/)
 })
 
-test('the web entry explains the browser login step when no website account is saved', async () => {
+test('the web entry explains the browser login step when a self-hosted site is not yet configured', async () => {
   const f = fixture()
-  f.prefs.set(f.pm.PREF_BASE, 'https://papermindapp.com')
+  f.prefs.set(f.pm.PREF_LOCAL_ONLY, true)
   let started = 0
   f.pm.account = { record: () => null, start: async () => { started++; f.pm.account.pending = { code: 'ABCDEF123456' } } }
-  assert.equal(f.pm.isConfigured(), true) // A legacy device connection is insufficient at the official website.
+  assert.equal(f.pm.isConfigured(), false)
   await f.pm.openSelected(f.win, { web: true })
   assert.equal(started, 1)
   assert.equal(f.requests.length, 0)

@@ -23,8 +23,7 @@ var PaperMindAI = {
   },
   async models(win, config = this.config(), enteredKey = '') {
     let rows
-    if (config.mode === 'codex') rows = await PaperMind.codex.models(win, config)
-    else if (config.mode === 'api') {
+    if (config.mode === 'api') {
       const base = this.base(config.base, win.URL || URL)
       const key = enteredKey ? this.checkedKey(enteredKey) : this.key(base)
       if (!key && !base.startsWith('http://')) throw new Error('请填写当前服务的 API 密钥后获取模型。')
@@ -37,14 +36,14 @@ var PaperMindAI = {
       } finally { win.clearTimeout(timer) }
     } else throw new Error('先选择 AI 连接方式。')
     if (!Array.isArray(rows)) throw new Error('服务未返回模型列表，可手动填写模型名称。')
-    return [...new Set(rows.slice(0, 2000).map(row => config.mode === 'codex' ? (row?.model || row?.id) : row?.id)
+    return [...new Set(rows.slice(0, 2000).map(row => row?.id)
       .filter(id => typeof id === 'string' && id.trim() && id.length <= 200 && !/[\x00-\x1F\x7F]/.test(id))
       .map(id => id.trim()))].sort().slice(0, 1000)
   },
   async save(config, key = '') {
     const next = { mode: config.mode, base: '', model: String(config.model || '').trim().slice(0, 200),
-      translationModel: String(config.translationModel || '').trim().slice(0, 200), codexPath: String(config.codexPath || '').trim() }
-    if (!['none', 'api', 'codex'].includes(next.mode)) throw new Error('请选择 AI 连接方式。')
+      translationModel: String(config.translationModel || '').trim().slice(0, 200) }
+    if (!['none', 'api'].includes(next.mode)) throw new Error('请选择 AI 连接方式。')
     if (next.mode === 'api') {
       next.base = this.base(config.base)
       if (!next.model) throw new Error('请填写服务商提供的精读模型名称。')
@@ -58,7 +57,6 @@ var PaperMindAI = {
       }
       if (!this.key(next.base) && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(?=[:/]|$)/.test(next.base)) throw new Error('请填写自己的 API 密钥。')
     }
-    await PaperMind.codex?.stop()
     Zotero.Prefs.set(this.pref, JSON.stringify(next), true)
     this.revision++
     this.status = next.mode === 'none' ? 'AI 已关闭，本地阅读记录保留。' : '连接设置已保存到本机。'
@@ -70,7 +68,7 @@ var PaperMindAI = {
   },
   async ensure(win) {
     const config = this.config()
-    if (config.mode === 'api' || config.mode === 'codex') return true
+    if (config.mode === 'api') return true
     this.status = '先在设置中连接个人 AI；无需登录研雀网站。'
     const sidebar = PaperMind.sidebar, session = sidebar?.sessionFor(sidebar.activeItem(win))
     if (session && sidebar.workspace) { sidebar.workspace.state(session).mode = 'settings'; sidebar.refresh(session) }
@@ -130,8 +128,7 @@ var PaperMindAI = {
     const config = { ...saved, model: endpoint === '/api/translate' ? (saved.translationModel || saved.model) : saved.model }
     const messages = this.messages(endpoint, payload)
     let content
-    if (config.mode === 'codex') content = await PaperMind.codex.generate(win, messages, config, signal, onDelta)
-    else if (config.mode === 'api') {
+    if (config.mode === 'api') {
       const base = this.base(config.base, win.URL || URL), key = this.key(base)
       if (!key && !base.startsWith('http://')) throw new Error('尚未保存个人 API 密钥，请在设置中填写。')
       const post = stream => win.fetch(base + '/chat/completions', {
@@ -183,13 +180,6 @@ var PaperMindAI = {
   },
   async test(win) {
     const config = this.config()
-    if (config.mode === 'codex') {
-      try { await PaperMind.codex.check(win, config) } catch (error) { throw new Error('精读连接：' + error.message) }
-      if (config.translationModel && config.translationModel !== config.model) {
-        try { await PaperMind.codex.check(win, { ...config, model: config.translationModel }) } catch (error) { throw new Error('翻译连接：' + error.message) }
-      }
-      return '已连接本人 ChatGPT 订阅；精读和翻译模型检查通过，尚未测试生成。'
-    }
     if (config.mode !== 'api') throw new Error('先保存 AI 设置。')
     const models = await this.models(win, config)
     const missing = [['精读', config.model], ['翻译', config.translationModel || config.model]]
@@ -208,19 +198,17 @@ var PaperMindAI = {
     }
     const label = el('label', '连接方式', parent), mode = el('select', null, label)
     mode.style.cssText = 'display:block;width:100%;margin:6px 0 12px'
-    for (const [value, text] of [['none', '暂不使用 AI'], ['api', '个人 API（OpenAI 兼容接口）'], ['codex', 'Codex · ChatGPT 订阅']]) {
+    for (const [value, text] of [['none', '暂不使用 AI'], ['api', '个人 API（OpenAI 兼容接口）']]) {
       const option = el('option', text, mode); option.value = value
     }
-    mode.value = config.mode || 'none'
-    const api = el('div', null, parent), codex = el('div', null, parent)
+    mode.value = config.mode === 'api' ? 'api' : 'none'
+    const api = el('div', null, parent)
     const base = field.call(null, 'API 基础地址（例如 https://api.openai.com/v1）', config.base || 'https://api.openai.com/v1')
     api.append(base.parentNode)
     const picker = el('div', null, parent)
     const model = field('精读模型', config.model || '')
     const translationModel = field('翻译模型（留空使用精读模型）', config.translationModel || '')
     const key = field('个人 API 密钥（留空保留当前服务已存密钥）', '', 'password'); api.append(key.parentNode)
-    const path = field('Codex 可执行文件路径（留空自动查找）', config.codexPath || ''); codex.append(path.parentNode)
-    el('p', '需安装官方 Codex CLI。登录会打开 OpenAI 官方网页，使用本人 ChatGPT 订阅及其额度。研雀使用独立的本机登录目录，不读取其他 Codex 会话。精读模型留空使用账号默认模型，翻译模型留空沿用精读设置。', codex)
     // Each model reads as one field: type a name, or pick from the list just below.
     const selectors = [model, translationModel].map((input, index) => {
       const wrap = el('label', null, parent)
@@ -244,7 +232,7 @@ var PaperMindAI = {
     })
     let listRevision = 0
     const invalidate = () => { listRevision++; setOptions([]) }
-    const form = () => ({ mode: mode.value, base: base.value, model: model.value, translationModel: translationModel.value, codexPath: path.value })
+    const form = () => ({ mode: mode.value, base: base.value, model: model.value, translationModel: translationModel.value })
     button(picker, '获取可用模型', async () => {
       const request = ++listRevision, revision = this.revision, connection = form()
       status.textContent = '正在获取模型列表…'
@@ -260,11 +248,11 @@ var PaperMindAI = {
     })
     el('p', '选择支持文本对话的模型。列表由当前服务提供，也可手动填写；精读与翻译可随时分别更换。', picker)
     const show = () => {
-      api.hidden = mode.value !== 'api'; codex.hidden = mode.value !== 'codex'
+      api.hidden = mode.value !== 'api'
       picker.hidden = model.parentNode.hidden = translationModel.parentNode.hidden = mode.value === 'none'
       selectors.forEach(select => { select.parentNode.hidden = mode.value === 'none' })
     }
-    for (const input of [base, key, path]) input.addEventListener('input', () => { invalidate(); status.textContent = '连接信息已更改，可重新获取模型；输入尚未保存。' })
+    for (const input of [base, key]) input.addEventListener('input', () => { invalidate(); status.textContent = '连接信息已更改，可重新获取模型；输入尚未保存。' })
     setOptions([])
     mode.addEventListener('change', () => {
       invalidate()
@@ -277,8 +265,6 @@ var PaperMindAI = {
     button(parent, '保存连接', perform(async () => { await save(); key.value = '' }))
     button(parent, '检查连接', perform(async () => { await save(); return this.test(win) }))
     button(api, '移除本机密钥', perform(() => this.forgetKey()))
-    button(codex, '使用 ChatGPT 登录', perform(async () => { await save(); return PaperMind.codex.login(win, this.config()) }))
-    button(codex, '退出 Codex', perform(async () => { await PaperMind.codex.logout(win, this.config()); return '已退出本插件的 Codex 登录。' }))
     const status = el('p', this.status || '尚未检查连接。未配置时不会使用公共额度。', parent, 'pmw-muted')
   },
 }

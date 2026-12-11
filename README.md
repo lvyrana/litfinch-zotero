@@ -4,17 +4,19 @@
 
 # 研雀 · LitFinch for Zotero
 
+<p><b>中文</b> · <a href="README.en.md">English</a></p>
+
 **在 Zotero 的 PDF 旁边精读论文：全文带读、划词精读与页边译文、双语卡片、自测与单篇汇报。**
-阅读记录留在本机，AI 直连个人 API、官方 Codex 订阅或本机模型。
+阅读记录留在本机，AI 直连个人 API 或本机模型。
 
 <p>
-  <a href="https://github.com/lvyrana/litfinch-zotero/releases/latest"><img src="https://img.shields.io/badge/version-0.10.0-1E3A5F?style=flat-square" alt="Version 0.10.0"></a>
+  <a href="https://github.com/lvyrana/litfinch-zotero/releases/latest"><img src="https://img.shields.io/badge/version-0.10.1-1E3A5F?style=flat-square" alt="Version 0.10.1"></a>
   <img src="https://img.shields.io/badge/Zotero-7%E2%80%9310-2F6652?style=flat-square" alt="Zotero 7-10">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-4A5568?style=flat-square" alt="AGPL-3.0-only"></a>
   <img src="https://img.shields.io/badge/data-local--first-2F6652?style=flat-square" alt="Local-First">
 </p>
 
-[下载安装包](https://github.com/lvyrana/litfinch-zotero/releases/latest) · [安装](#安装) · [连接 AI](#连接-ai) · [版本说明](RELEASE_NOTES.md) · [隐私说明](PRIVACY.md) · [网站与样例](https://papermindapp.com/welcome)
+[下载安装包](https://github.com/lvyrana/litfinch-zotero/releases/latest) · [安装](#安装) · [连接 AI](#连接-ai) · [版本说明](RELEASE_NOTES.md) · [隐私说明](PRIVACY.md) · [English README](README.en.md)
 
 </div>
 
@@ -93,8 +95,7 @@
 
 | 连接方式 | 适用人群 | 凭据与计费 | 配置要点 |
 |---|---|---|---|
-| **个人 API**（OpenAI 兼容） | 自备任意 OpenAI / 兼容中转或云厂商 Key | 密钥存 Zotero 本机登录凭据库，不写偏好设置 | 填接口地址（含 `/v1`）与密钥，点「获取可用模型」；可为精读和翻译分别指定模型（翻译留空则沿用精读模型） |
-| **Codex · ChatGPT 订阅** | 已有 ChatGPT Plus / Pro 订阅 | 通过官方网页登录，额度按个人订阅计算 | 先安装[官方 Codex CLI](https://learn.chatgpt.com/docs/cli)，选择 Codex 并点击「使用 ChatGPT 登录」 |
+| **个人 API**（OpenAI 兼容） | 自备任意 OpenAI / Claude / 兼容中转或云厂商 Key | 密钥存 Zotero 本机登录凭据库，不写偏好设置 | 填接口地址（含 `/v1`）与密钥，点「获取可用模型」；可为精读和翻译分别指定模型（翻译留空则沿用精读模型） |
 | **本机模型**（Ollama 等） | 注重全离线或内网环境 | 完全运行在本机 | 填写 `localhost`、`127.0.0.1` 或 `[::1]` 的 OpenAI 兼容地址；远程接口强制 HTTPS |
 
 设置中另提供两项独立开关：**划词时显示「翻译」按钮**、**划词存卡片时自动附中文译文**。

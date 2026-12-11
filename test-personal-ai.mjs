@@ -175,16 +175,14 @@ test('streaming reads split server-sent chunks and falls back when a service rej
   assert.deepEqual(f.requests.map(request => JSON.parse(request.body).stream), [false])
 })
 
-test('Codex receives independent models and keeps account defaults when both are blank', async () => {
-  const f = fixture(), configs = []
-  f.ctx.PaperMind.codex = { stop: async () => {}, generate: async (_win, _messages, config) => { configs.push(config); return 'Codex answer' } }
-  await f.ai.save({ mode: 'codex', model: 'codex-reader', translationModel: 'codex-translator' })
-  await f.ai.request(f.win, '/api/translate', { text: 'Original' })
-  await f.ai.request(f.win, '/api/chat', { message: 'Explain' })
-  assert.deepEqual(configs.map(x => x.model), ['codex-translator', 'codex-reader'])
-  await f.ai.save({ mode: 'codex' })
-  await f.ai.request(f.win, '/api/translate', { text: 'Original' })
-  assert.equal(configs[2].model, '')
+test('legacy codex mode fails closed and cannot be saved', async () => {
+  const f = fixture()
+  f.prefs.set(f.ai.pref, JSON.stringify({ mode: 'codex', model: 'legacy-codex' }))
+  assert.equal(await f.ai.ensure(f.win), false)
+  await assert.rejects(f.ai.request(f.win, '/api/chat', { message: 'Explain' }), /公共 AI 已关闭/)
+  await assert.rejects(f.ai.save({ mode: 'codex' }), /请选择 AI 连接方式/)
+  await assert.rejects(f.ai.models(f.win, { mode: 'codex' }), /先选择 AI 连接方式/)
+  await assert.rejects(f.ai.test(f.win), /先保存 AI 设置/)
   assert.equal(f.requests.length, 0)
 })
 
@@ -199,16 +197,6 @@ test('connection check identifies missing models without sending paper text', as
   ids = ['reader', 'translator']
   assert.match(await f.ai.test(f.win), /包含精读和翻译模型；尚未测试生成/)
   assert.ok(f.requests.every(x => x.url.endsWith('/models') && !x.body))
-})
-
-test('Codex settings check both chosen models and label translation failure', async () => {
-  const f = fixture(), models = []
-  f.ctx.PaperMind.codex = { stop: async () => {}, check: async (_win, config) => { models.push(config.model); if (config.model === 'missing') throw new Error('模型不可用。') } }
-  await f.ai.save({ mode: 'codex', model: 'reader', translationModel: 'translator' })
-  assert.match(await f.ai.test(f.win), /精读和翻译模型检查通过/)
-  assert.deepEqual(models, ['reader', 'translator'])
-  await f.ai.save({ mode: 'codex', model: 'reader', translationModel: 'missing' })
-  await assert.rejects(f.ai.test(f.win), /翻译连接：模型不可用/)
 })
 
 test('invalid pasted keys never overwrite existing credentials or preferences', async () => {
@@ -246,20 +234,6 @@ test('provider configuration changes discard in-flight output', async () => {
   await assert.rejects(pending, /连接已改变/)
 })
 
-test('Codex protocol rejects server tool and approval requests', async () => {
-  const ctx = vm.createContext({ PaperMind: { ai: {} }, Zotero: {}, Services: {} })
-  vm.runInContext(fs.readFileSync(new URL('codex.js', import.meta.url), 'utf8'), ctx)
-  const bridge = ctx.PaperMindCodex, sent = []
-  bridge.send = async value => sent.push(value)
-  await bridge.receive({ id: 1, method: 'item/commandExecution/requestApproval', params: {} })
-  assert.equal(sent[0].error.code, -32601)
-  assert.match(bridge.configuration(), /forced_login_method = "chatgpt"/)
-  assert.match(bridge.configuration(), /":root" = "deny"/)
-  assert.match(bridge.configuration(), /shell_tool = false/)
-  assert.match(bridge.configuration(), /history]\npersistence = "none"/)
-})
-
-
 test('model discovery works before choosing a model and has no credential or preference writes', async () => {
   const f = fixture(), config = { mode: 'api', base: 'https://provider.example/v1' }
   f.win.fetch = async (url, options) => { f.requests.push({ url, ...options }); return { ok: true, json: async () => ({ data: [{ id: 'reader' }, { id: 'translator' }, { id: 'reader' }] }) } }
@@ -287,48 +261,4 @@ test('discovery bounds untrusted model rows and keeps arbitrary custom models av
   assert.equal((await f.ai.models(f.win, { mode: 'api', base: 'http://localhost/v1' })).length, 1000)
   f.win.fetch = async () => ({ ok: false, status: 404, text: async () => 'private upstream body' })
   await assert.rejects(f.ai.models(f.win, { mode: 'api', base: 'http://localhost/v1' }), e => /404/.test(e.message) && !e.message.includes('private'))
-})
-
-test('Codex discovery does not require a chosen model and checks the account before listing', async () => {
-  const f = fixture()
-  vm.runInContext(fs.readFileSync(new URL('codex.js', import.meta.url), 'utf8'), f.ctx)
-  const bridge = f.ctx.PaperMindCodex, methods = []
-  bridge.start = async (_win, config) => { bridge.launchPath = config.codexPath || '' }
-  bridge.rpc = async method => { methods.push(method); return method === 'account/read' ? { account: { type: 'chatgpt' } } : { data: [{ id: 'entry-id', model: 'provider-model' }] } }
-  f.ctx.PaperMind.codex = bridge
-  assert.deepEqual(Array.from(await f.ai.models(f.win, { mode: 'codex' })), ['provider-model'])
-  assert.deepEqual(methods, ['account/read', 'model/list'])
-  assert.equal(f.prefs.size, 0)
-  bridge.process = {}; bridge.launchPath = '/old/codex'
-  await assert.rejects(bridge.models(f.win, { codexPath: '/new/codex' }), /先保存连接/)
-  assert.equal(methods.length, 2)
-})
-
-
-test('Codex model discovery rejects a new path while the previous path is still launching', async () => {
-  const f = fixture()
-  vm.runInContext(fs.readFileSync(new URL('codex.js', import.meta.url), 'utf8'), f.ctx)
-  const bridge = f.ctx.PaperMindCodex, launches = [], methods = []
-  let finishLaunch
-  // Keep the real start() promise-sharing behavior; replace only the process boundary.
-  bridge.launch = async (_win, config) => {
-    launches.push(config.codexPath)
-    await new Promise(resolve => { finishLaunch = resolve })
-    bridge.process = {}; bridge.launchPath = config.codexPath || ''
-  }
-  bridge.rpc = async method => {
-    methods.push(method)
-    return method === 'account/read' ? { account: { type: 'chatgpt' } } : { data: [{ model: 'old-path-model' }] }
-  }
-  const original = bridge.models(f.win, { codexPath: '/old/codex' })
-  const changed = bridge.models(f.win, { codexPath: '/new/codex' })
-  const rejected = assert.rejects(changed, /路径已更改，请先保存连接/)
-  assert.deepEqual(launches, ['/old/codex'])
-  assert.equal(bridge.process, null)
-  finishLaunch()
-  assert.equal((await original)[0].model, 'old-path-model')
-  await rejected
-  assert.deepEqual(methods, ['account/read', 'model/list'])
-  assert.equal((await bridge.models(f.win, { codexPath: '/old/codex' }))[0].model, 'old-path-model')
-  assert.deepEqual(launches, ['/old/codex'])
 })

@@ -4,13 +4,13 @@ import vm from 'node:vm'
 import test from 'node:test'
 import { webcrypto } from 'node:crypto'
 
-const BASE = 'https://papermindapp.com'
+const BASE = 'https://selfhost.example.test'
 const UID = '11111111-1111-4111-8111-111111111111'
 const ACCOUNT = '22222222-2222-4222-8222-222222222222'
 const LOGIN = { token: 'synthetic-session', expires_in: 100, account: { id: ACCOUNT, data_uid: UID, username: 'Reader' } }
 
 function fixture() {
-  const prefs = new Map([['extensions.papermind.uid', UID], ['extensions.papermind.configVersion', 3]])
+  const prefs = new Map([['extensions.papermind.baseURL', BASE], ['extensions.papermind.uid', UID], ['extensions.papermind.configVersion', 3]])
   const logins = [], requests = [], urls = [], timers = new Map()
   let serial = 0, handler = () => ({ pending: true })
   const win = { URL, AbortController, crypto: webcrypto,
