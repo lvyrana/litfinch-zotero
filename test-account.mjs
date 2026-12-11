@@ -11,7 +11,7 @@ const LOGIN = { token: 'synthetic-session', expires_in: 100, account: { id: ACCO
 
 function fixture() {
   const prefs = new Map([['extensions.papermind.baseURL', BASE], ['extensions.papermind.uid', UID], ['extensions.papermind.configVersion', 3]])
-  const logins = [], requests = [], urls = [], timers = new Map()
+  const logins = [], loginLookups = [], requests = [], urls = [], timers = new Map()
   let serial = 0, handler = () => ({ pending: true })
   const win = { URL, AbortController, crypto: webcrypto,
     setTimeout: fn => { timers.set(++serial, fn); return serial }, clearTimeout: id => timers.delete(id),
@@ -23,7 +23,7 @@ function fixture() {
       Object.assign(this, { hostname, realm, username, password })
     } },
   }, Services: { prompt: {}, logins: {
-    findLogins: (base, _, realm) => logins.filter(x => x.hostname === base && x.realm === realm),
+    findLogins: (base, _, realm) => { loginLookups.push({ base, realm }); return logins.filter(x => x.hostname === base && x.realm === realm) },
     addLoginAsync: async info => logins.push(info),
     modifyLogin: (old, next) => logins.splice(logins.indexOf(old), 1, next),
     removeLogin: login => logins.splice(logins.indexOf(login), 1),
@@ -33,7 +33,7 @@ function fixture() {
   for (const file of ['bootstrap.js', 'account.js']) vm.runInContext(fs.readFileSync(new URL(file, import.meta.url), 'utf8'), sandbox)
   const pm = sandbox.PaperMind, account = sandbox.PaperMindAccount
   pm.account = account
-  return { pm, account, prefs, logins, requests, urls, timers, win, setHandler: fn => { handler = fn },
+  return { pm, account, prefs, logins, loginLookups, requests, urls, timers, win, setHandler: fn => { handler = fn },
     device: () => ({ secret: 's'.repeat(40), user_code: 'ABCDEF123456', expires_in: 600,
       verification_url: BASE + '/settings?device=ABCDEF123456' }) }
 }
@@ -116,4 +116,20 @@ test('invalid verification origin is rejected and repeated starts do not open du
   await f.account.start(f.win)
   finish(f.device()); await first
   assert.equal(f.urls.length, 1)
+})
+
+test('empty base URL never queries or mutates Login Manager with a wildcard origin', async () => {
+  const f = fixture()
+  f.logins.push({ hostname: 'https://other.example.test', realm: f.account.realm, username: ACCOUNT, password: JSON.stringify(LOGIN) })
+  f.prefs.delete(f.pm.PREF_BASE)
+  f.account.cached.clear()
+  assert.equal(f.pm.getBaseURL(), '')
+  assert.equal(f.account.record(), null)
+  assert.equal(f.account.record(''), null)
+  assert.equal(f.pm.getUid(), UID)
+  await assert.rejects(f.account.save('', LOGIN), /服务地址无效/)
+  await f.account.logout(f.win)
+  assert.equal(f.loginLookups.length, 0)
+  assert.equal(f.logins.length, 1)
+  assert.equal(f.requests.length, 0)
 })

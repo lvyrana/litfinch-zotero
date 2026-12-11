@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "研雀 · LitFinch",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "description": "AI 论文精读助手：边读 PDF 边提问，划词精读、翻译，做卡片、写汇报，记录保存在本机。",
   "author": "雀雀",
   "homepage_url": "https://github.com/lvyrana/litfinch-zotero",

@@ -10,7 +10,7 @@
 阅读记录留在本机，AI 直连个人 API 或本机模型。
 
 <p>
-  <a href="https://github.com/lvyrana/litfinch-zotero/releases/latest"><img src="https://img.shields.io/badge/version-0.10.1-1E3A5F?style=flat-square" alt="Version 0.10.1"></a>
+  <a href="https://github.com/lvyrana/litfinch-zotero/releases/latest"><img src="https://img.shields.io/badge/version-0.10.2-1E3A5F?style=flat-square" alt="Version 0.10.2"></a>
   <img src="https://img.shields.io/badge/Zotero-7%E2%80%9310-2F6652?style=flat-square" alt="Zotero 7-10">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-4A5568?style=flat-square" alt="AGPL-3.0-only"></a>
   <img src="https://img.shields.io/badge/data-local--first-2F6652?style=flat-square" alt="Local-First">

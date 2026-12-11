@@ -13,7 +13,7 @@ var PaperMindAI = {
     }
     return url.href.replace(/\/+$/, '')
   },
-  key(base) { return Services.logins.findLogins(base, null, this.realm)[0]?.password || '' },
+  key(base) { return base ? (Services.logins.findLogins(base, null, this.realm)[0]?.password || '') : '' },
   checkedKey(value) {
     const key = String(value).trim()
     if (!key || /[\r\n]/.test(value) || /[^\x21-\x7E]/.test(key)) {

@@ -1,4 +1,4 @@
-# Third-party notices — LitFinch for Zotero 0.10.1
+# Third-party notices — LitFinch for Zotero 0.10.2
 
 AI features communicate directly with the user-configured OpenAI-compatible HTTP
 API endpoint (remote HTTPS or local loopback). API services are provided under

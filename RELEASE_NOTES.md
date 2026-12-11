@@ -1,20 +1,16 @@
-# 研雀 · LitFinch 0.10.1：纯 HTTP API 精简版与 GitHub 自动更新
+# 研雀 · LitFinch 0.10.2：无缝保留旧版侧栏记录并修复空地址凭据查询
 
-本版聚焦安全与可维护性精简：移除本地外部进程调用和历史默认服务器地址，并将自动更新全面迁移到 GitHub Releases。
+本版修复了 `0.10.1` 清空 `DEFAULT_BASE` 后的两个升级边界问题：
 
-- **统一为纯 HTTP API 模式**：移除内置的 Codex CLI (`Subprocess`) 外部进程调用模块与相关设置项，插件不再在用户电脑上启动任何外部程序。支持任意 OpenAI 兼容 HTTPS 接口以及本机模型（`localhost` / `127.0.0.1` / `[::1]`）。
-- **移除硬编码开发者服务器地址**：清空 `DEFAULT_BASE` 默认服务器地址，插件默认纯本地运行，不再默认指向 `papermindapp.com`；保留显式配置的自建服务兼容能力。
-- **自动更新迁移至 GitHub Releases 并兼容 Zotero 10**：`manifest.json` 中的 `homepage_url` 改为 GitHub 仓库，`update_url` 改为指向 GitHub Releases 托管的 `updates.json`（含 SHA-256 校验），兼容上限更新为 `10.*`。
-- **补全英文文档**：新增 [README.en.md](https://github.com/lvyrana/litfinch-zotero/blob/main/README.en.md)，与中文文档互相切换。
-- **平滑升级**：沿用原有插件 ID 与本机阅读记录目录 `papermind-reading/`；此前使用个人 API 的配置自动保留，此前使用 Codex CLI 的用户请在设置中改用个人 API。
+- **无缝保留 `v0.8` – `v0.10.0` 本地阅读记录**：清空默认服务器地址后，侧栏打开论文时会优先读取新路径，若新文件尚不存在则自动回退读取旧哈希文件名对应的 `papermind-reading/*.json`（仅做本地文件名哈希，不发起任何网络请求），下次保存时平滑写入新路径，并在恢复备份前保留旧文件副本。
+- **修复空 `base` 触发 Login Manager 空串查询**：当未配置自建服务地址时，`account.js` 不再以空字符串调用 `Services.logins.findLogins('', ...)`，避免在 Zotero / Gecko 中触发通配匹配或异常；`ai.js` 的密钥读取也同步加上空地址保护。
+- 沿用 `0.10.1` 的全部安全与更新改进：无 Codex CLI 外部进程调用、无默认远程服务器请求、GitHub Releases 自动更新（含 SHA-256 校验与 Zotero `10.*` 兼容）及中英文文档。
 
-下载附件 `papermind-connector.xpi`，在 Zotero「工具 → 插件 → 齿轮 → 从文件安装插件」中安装。安装 0.10.1 及之后版本可自动接收来自 GitHub Releases 的更新。
+下载附件 `papermind-connector.xpi`，在 Zotero「工具 → 插件 → 齿轮 → 从文件安装插件」中安装（已安装 `0.10.1` 的用户可直接通过自动更新升级）。
 
 ## English Summary
 
-- **Pure HTTP API only**: Removed the local Codex CLI (`Subprocess`) integration; the plugin no longer spawns external processes.
-- **No default developer server**: Cleared the hardcoded `papermindapp.com` default base URL and homepage URL.
-- **GitHub Releases auto-update & Zotero 10**: Migrated `update_url` to GitHub Releases (`updates.json` with SHA-256 hash) with `strict_max_version` set to `10.*`.
-- **English documentation**: Added [README.en.md](https://github.com/lvyrana/litfinch-zotero/blob/main/README.en.md).
+- **Seamless local reading record compatibility**: Automatically falls back to reading pre-`0.10.1` local `papermind-reading/*.json` hashed filenames (pure local filename lookup, zero network requests) and migrates cleanly to the new filename on next save.
+- **Guard against empty-origin Login Manager queries**: `account.js` (`record`, `save`, `logout`) and `ai.js` (`key`) now short-circuit when `base` is empty instead of calling `Services.logins.findLogins('', ...)`.
 
 [安装与连接](https://github.com/lvyrana/litfinch-zotero#安装) · [English README](https://github.com/lvyrana/litfinch-zotero/blob/main/README.en.md) · [隐私说明](https://github.com/lvyrana/litfinch-zotero/blob/main/PRIVACY.md) · [历史版本](https://github.com/lvyrana/litfinch-zotero/releases)

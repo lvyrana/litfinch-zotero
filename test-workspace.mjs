@@ -638,3 +638,41 @@ test('board note export is escaped, read-only guarded and duplicate-safe', async
   assert.match(f.notes[0].html, /&lt;script&gt;/)
   assert.match(f.notes[0].html, /page=2/)
 })
+
+test('pre-0.10.1 local reading records remain readable, migrate on persist, and stay isolated from self-hosted bases', async () => {
+  const files = new Map()
+  const f = fixture(files)
+  const legacyPath = await f.workspace.legacyPath(f.session)
+  const currentPath = await f.workspace.path(f.session)
+  assert.ok(legacyPath && legacyPath !== currentPath)
+  files.set(legacyPath, JSON.stringify({
+    version: 1,
+    cards: [{ id: 'old-1', content: 'Legacy card from 0.10.0' }],
+    board: [],
+    messages: [{ role: 'assistant', content: 'Legacy timeline note', kind: 'read' }],
+    guide: null,
+    quiz: [],
+    draft: 'Legacy draft',
+  }))
+  await f.workspace.load(f.session)
+  assert.equal(f.workspace.state(f.session).cards[0].content, 'Legacy card from 0.10.0')
+  assert.equal(f.session.messages[0].content, 'Legacy timeline note')
+  assert.equal(f.session.draft, 'Legacy draft')
+  assert.equal(files.has(currentPath), false)
+  // Restoring before any persist still backs up the legacy file.
+  f.io.copy = async (from, to) => files.set(to, files.get(from))
+  const backup = f.workspace.backup(f.session)
+  await f.workspace.restore(f.session, backup)
+  assert.ok([...files.keys()].some(name => name.includes('before-restore')))
+  assert.equal(files.has(currentPath), true)
+  // Subsequent persists write to the new path and take precedence over the legacy file.
+  f.workspace.state(f.session).cards[0].content = 'Updated after migration'
+  await f.workspace.persist(f.session)
+  const fresh = fixture(files)
+  await fresh.workspace.load(fresh.session)
+  assert.equal(fresh.workspace.state(fresh.session).cards[0].content, 'Updated after migration')
+  // Self-hosted base URLs do not consult the legacy local-only filename.
+  fresh.prefs.set(fresh.ctx.PaperMind.PREF_BASE, 'https://selfhost.example.test')
+  const selfHosted = fresh.sidebar.sessionFor(fresh.paper)
+  assert.equal(await fresh.workspace.legacyPath(selfHosted), null)
+})

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.2 — 修复旧版侧栏记录哈希路径兼容与空 base 凭据查询 — 2026-12-12
+
+症状：`0.10.1` 将 `DEFAULT_BASE` 清空为空字符串后，（1）未配置自建服务的旧用户在 `v0.8`–`v0.10.0` 保存于 `papermind-reading/` 的本地阅读记录哈希文件名发生变化，升级后打开论文看不到旧记录；（2）`account.js` 在 `base` 为空字符串时会调用 `Services.logins.findLogins('', ...)`，在 Gecko 中可能触发通配匹配或报错。修法：
+- `workspace.js` 在未配置自建服务（`session.key` 以 `|` 开头）且新路径文件不存在时，按旧哈希前缀做本地只读回退加载（仅用于计算本地文件名 SHA-256，不参与任何网络请求）；下次 `persist` 平滑写入新路径，`restore` 备份前同样保留旧文件副本；自建服务不受影响。
+- `account.js` 的 `record`、`save`、`logout` 与 `ai.js` 的 `key` 均增加空 `base` 保护，避免向 `Services.logins.findLogins` 传入空字符串。
+- 补充单元回归覆盖旧本地记录读取/迁移/备份恢复以及空 `base` 零 Login Manager 查询。
+
 ## 0.10.1 — 移除 Codex CLI 外部进程与默认开发者服务器，自动更新迁至 GitHub Releases — 2026-12-11
 
 症状：插件在自动化安全审查中因两点被标记为中风险（Medium）——`codex.js` 通过 `Subprocess.sys.mjs` 启动本地 `codex` 进程，以及 `bootstrap.js` 硬编码 `DEFAULT_BASE: 'https://papermindapp.com'`；同时旧自动更新源仍指向 `papermindapp.com` 且未提供 Zotero 10 更新条目，文档也缺少英文版。修法：

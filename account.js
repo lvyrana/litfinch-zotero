@@ -5,6 +5,7 @@ var PaperMindAccount = {
   cached: new Map(), pending: null, starting: false, status: '', generation: 0,
 
   record(base = PaperMind.getBaseURL()) {
+    if (!base) return null
     if (!this.cached.has(base)) {
       const login = Services.logins.findLogins(base, null, this.realm)[0]
       let value = null
@@ -17,6 +18,7 @@ var PaperMindAccount = {
   },
 
   async save(base, record) {
+    if (!base) throw new Error('服务地址无效，请重新设置连接。')
     const LoginInfo = new Components.Constructor('@mozilla.org/login-manager/loginInfo;1', Components.interfaces.nsILoginInfo, 'init')
     const next = new LoginInfo(base, null, this.realm, record.account.id, JSON.stringify(record), '', '')
     const old = Services.logins.findLogins(base, null, this.realm)[0]
@@ -134,8 +136,10 @@ var PaperMindAccount = {
       Zotero.Prefs.set(PaperMind.PREF_UID, win.crypto.randomUUID(), true)
       Zotero.Prefs.set(PaperMind.PREF_LOCAL_ONLY, true, true)
     }
-    for (const login of Services.logins.findLogins(base, null, this.realm)) Services.logins.removeLogin(login)
-    this.cached.set(base, null)
+    if (base) {
+      for (const login of Services.logins.findLogins(base, null, this.realm)) Services.logins.removeLogin(login)
+      this.cached.set(base, null)
+    }
     this.status = localDisconnect
       ? '已断开本机登录，本地记录保留；远端会话未撤销，请在安全服务地址或服务管理端处理。'
       : '已退出账号，本地记录保留。'

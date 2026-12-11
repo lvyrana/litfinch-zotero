@@ -2,7 +2,7 @@
 
 ## 新版试用常见问题
 
-本节对应当前正式版 0.10.1。已在 macOS / Zotero 10.0.6 使用当前内容构建验证主要阅读入口；完整的个人 AI 生成、卡片/汇报、导出、恢复和重启保留仍需按发布记录逐项验收。旧 0.3.0 只有网页导入入口；安装与连接见 [README](README.md#安装) / [English README](README.en.md#installation)。Windows 与 Linux 尚未原生验收，反馈请注明平台。
+本节对应当前正式版 0.10.2。已在 macOS / Zotero 10.0.6 使用当前内容构建验证主要阅读入口；完整的个人 AI 生成、卡片/汇报、导出、恢复和重启保留仍需按发布记录逐项验收。旧 0.3.0 只有网页导入入口；安装与连接见 [README](README.md#安装) / [English README](README.en.md#installation)。Windows 与 Linux 尚未原生验收，反馈请注明平台。
 
 | 问题 | 处理方式 |
 |---|---|

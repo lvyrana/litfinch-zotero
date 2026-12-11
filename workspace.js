@@ -112,13 +112,24 @@ var PaperMindWorkspace = {
     } catch (error) { return { error: error.message } }
   },
 
-  async path(session) {
+  // Legacy local-only filename prefix from v0.8-v0.10 (hashed locally only; never used for network requests).
+  legacyStoragePrefix: 'https://papermindapp.com',
+
+  async hashPath(key) {
     const win = Zotero.getMainWindow()
-    const digest = await win.crypto.subtle.digest('SHA-256', new win.TextEncoder().encode(session.key))
+    const digest = await win.crypto.subtle.digest('SHA-256', new win.TextEncoder().encode(key))
     const name = Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2, '0')).join('')
     const dir = PathUtils.join(Zotero.Profile.dir, 'papermind-reading')
     await IOUtils.makeDirectory(dir, { ignoreExisting: true, permissions: 0o700 })
     return PathUtils.join(dir, name + '.json')
+  },
+
+  async path(session) {
+    return this.hashPath(session.key)
+  },
+
+  async legacyPath(session) {
+    return session.key.startsWith('|') ? this.hashPath(this.legacyStoragePrefix + session.key) : null
   },
 
   async load(session) {
@@ -128,8 +139,13 @@ var PaperMindWorkspace = {
     w.loading = (async () => {
       try {
         const path = await this.path(session)
-        if (await IOUtils.exists(path)) {
-          const data = await IOUtils.readJSON(path)
+        let sourcePath = await IOUtils.exists(path) ? path : null
+        if (!sourcePath) {
+          const legacy = await this.legacyPath(session)
+          if (legacy && await IOUtils.exists(legacy)) sourcePath = legacy
+        }
+        if (sourcePath) {
+          const data = await IOUtils.readJSON(sourcePath)
           const texts = values => Array.isArray(values) && values.every(x => x && typeof x.content === 'string')
           if (data.version !== 1 || !texts(data.cards) || !texts(data.board) || !texts(data.messages)
             || (data.quiz && !texts(data.quiz)) || (data.guide && typeof data.guide.content !== 'string')) throw new Error('阅读记录格式无法识别，未覆盖原文件。')
@@ -228,8 +244,10 @@ var PaperMindWorkspace = {
     if (!w.loaded || session.busy) throw new Error('请等待当前操作完成后恢复。')
     await w.writeQueue
     const path = await this.path(session)
+    const legacy = await this.legacyPath(session)
     // Keep the previous state even when the user restores the wrong revision.
-    if (await IOUtils.exists(path)) await IOUtils.copy(path, path + '.before-restore-' + Date.now() + '.json', { noOverwrite: true })
+    const prior = await IOUtils.exists(path) ? path : (legacy && await IOUtils.exists(legacy) ? legacy : null)
+    if (prior) await IOUtils.copy(prior, path + '.before-restore-' + Date.now() + '.json', { noOverwrite: true })
     await IOUtils.writeJSON(path, data, { tmpPath: path + '.tmp', mode: 'overwrite', permissions: 0o600 })
     Object.assign(w, { cards: data.cards, board: data.board, guide: null, quiz: data.quiz, boardExport: null, storageError: '' })
     session.messages = data.messages; session.draft = data.draft
