@@ -9,6 +9,8 @@
 **Deep-read papers beside your PDF in Zotero: full-paper guided reading, selection deep-read and margin translation notes, bilingual cards, self-quizzes, and single-paper briefs.**
 All reading records stay local; AI connects directly to your personal API or local model.
 
+> **UI Language Note:** The plugin interface and default AI prompts are currently in Simplified Chinese (designed for Chinese-speaking researchers reading English and Chinese papers).
+
 <p>
   <a href="https://github.com/lvyrana/litfinch-zotero/releases/latest"><img src="https://img.shields.io/badge/version-0.10.2-1E3A5F?style=flat-square" alt="Version 0.10.2"></a>
   <img src="https://img.shields.io/badge/Zotero-7%E2%80%9310-2F6652?style=flat-square" alt="Zotero 7-10">
@@ -57,7 +59,7 @@ All reading records stay local; AI connects directly to your personal API or loc
 
 1. Download the latest `papermind-connector.xpi` from [GitHub Releases](https://github.com/lvyrana/litfinch-zotero/releases/latest).
 2. In Zotero, open **Tools → Plugins → gear icon → Install Plugin From File…**, then select the downloaded `.xpi`.
-3. Open any item with a PDF and click **LitFinch** in the toolbar (or right-click an item to open the reading workspace).
+3. Open any item with a PDF and click **研雀** (LitFinch) in the toolbar (or right-click an item and choose **用研雀精读** to open the reading workspace).
 
 Automatic updates are delivered directly via GitHub Releases (`updates.json` with SHA-256 verification) for Zotero 7–10.
 
