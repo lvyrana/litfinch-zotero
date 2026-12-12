@@ -12,7 +12,7 @@ All reading records stay local; AI connects directly to your personal API or loc
 > **UI Language Note:** The plugin interface and default AI prompts are currently in Simplified Chinese (designed for Chinese-speaking researchers reading English and Chinese papers).
 
 <p>
-  <a href="https://github.com/lvyrana/litfinch-zotero/releases/latest"><img src="https://img.shields.io/badge/version-0.10.2-1E3A5F?style=flat-square" alt="Version 0.10.2"></a>
+  <a href="https://github.com/lvyrana/litfinch-zotero/releases/latest"><img src="https://img.shields.io/badge/version-0.10.3-1E3A5F?style=flat-square" alt="Version 0.10.3"></a>
   <img src="https://img.shields.io/badge/Zotero-7%E2%80%9310-2F6652?style=flat-square" alt="Zotero 7-10">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-4A5568?style=flat-square" alt="AGPL-3.0-only"></a>
   <img src="https://img.shields.io/badge/data-local--first-2F6652?style=flat-square" alt="Local-First">
@@ -61,7 +61,7 @@ All reading records stay local; AI connects directly to your personal API or loc
 2. In Zotero, open **Tools → Plugins → gear icon → Install Plugin From File…**, then select the downloaded `.xpi`.
 3. Open any item with a PDF and click **研雀** (LitFinch) in the toolbar (or right-click an item and choose **用研雀精读** to open the reading workspace).
 
-Automatic updates are delivered directly via GitHub Releases (`updates.json` with SHA-256 verification) for Zotero 7–10.
+From version 0.10.1, Zotero checks GitHub Releases for updates using `updates.json` with SHA-256 verification. If you are running 0.10.0 or earlier, install the current XPI over your existing copy to switch to this update feed.
 
 ### Option 2: Zotero Chinese Community Add-ons Market
 
@@ -82,7 +82,7 @@ Open **Settings** in the LitFinch reading pane, or go to **Zotero → Settings �
 
 ---
 
-## Upcoming changes (unreleased)
+## What changed in 0.10.3
 
 - “用研雀精读” opens the local pane even with a saved server address. With `extensions.papermind.showWebEntry` enabled, use “导入到自建服务” to confirm the destination and paper. PDF upload is off by default.
 - Each reply shows how much text was provided, including gaps and excerpts. An interrupted reply stays visible temporarily. The question remains available for retry.

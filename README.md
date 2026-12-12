@@ -10,7 +10,7 @@
 阅读记录留在本机，AI 直连个人 API 或本机模型。
 
 <p>
-  <a href="https://github.com/lvyrana/litfinch-zotero/releases/latest"><img src="https://img.shields.io/badge/version-0.10.2-1E3A5F?style=flat-square" alt="Version 0.10.2"></a>
+  <a href="https://github.com/lvyrana/litfinch-zotero/releases/latest"><img src="https://img.shields.io/badge/version-0.10.3-1E3A5F?style=flat-square" alt="Version 0.10.3"></a>
   <img src="https://img.shields.io/badge/Zotero-7%E2%80%9310-2F6652?style=flat-square" alt="Zotero 7-10">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-4A5568?style=flat-square" alt="AGPL-3.0-only"></a>
   <img src="https://img.shields.io/badge/data-local--first-2F6652?style=flat-square" alt="Local-First">
@@ -85,7 +85,7 @@
 2. 打开 Zotero，进入 **工具 → 插件 → 右上角齿轮 → 从文件安装插件**，选择下载的 `.xpi` 文件。
 3. 打开任意带 PDF 的文献，点击顶部工具栏「研雀」或右键文献选择「用研雀精读」即可打开阅读台。
 
-> 升级时直接安装新版本即可，原有本机阅读记录自动保留。如需手动备份，复制 Zotero 配置目录中的 `papermind-reading/` 文件夹。
+> 0.10.1 起使用 GitHub 更新源。0.10.0 及更早版本如未收到更新，请从上方链接下载并直接覆盖安装，无需卸载。升级前可备份 Zotero 配置目录中的 `papermind-reading/`。
 
 ---
 
@@ -102,7 +102,7 @@
 
 ---
 
-## 下一版改动（未发布）
+## 0.10.3 更新内容
 
 - 「用研雀精读」只打开本地阅读台。启用自建入口（首选项 `extensions.papermind.showWebEntry`）后，可另选「导入到自建服务」，确认目标和题名。PDF 默认不勾选。
 - 回答下方显示本次提供的文字范围。遇到无可读文字的页面、提取失败或节选会提示。回答中断时保留问题，未完成的片段仅供临时查看。

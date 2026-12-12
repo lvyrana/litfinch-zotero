@@ -1,4 +1,4 @@
-# Third-party notices — LitFinch for Zotero 0.10.2
+# Third-party notices — LitFinch for Zotero 0.10.3
 
 AI features communicate directly with the user-configured OpenAI-compatible HTTP
 API endpoint (remote HTTPS or local loopback). API services are provided under
@@ -24,7 +24,7 @@ package, PDF, user reading record or credential is bundled in this XPI.
   Playwright and its browser are used only for development tests.
 - The configured LitFinch server and model providers are remote services. Their
   dependencies and service terms are not included in, or licensed by, this XPI.
-- The unreleased migration implementation can upload PDFs directly to the
+- An explicitly confirmed self-hosted import can upload a selected PDF to the
   configured LitFinch deployment's private Vercel Blob store using a temporary
   signed URL. No Vercel SDK is bundled in the Connector; it uses host fetch.
 
@@ -32,7 +32,7 @@ package, PDF, user reading record or credential is bundled in this XPI.
 
 The same JavaScript-only XPI is built for supported Zotero installations; it has
 no OS-specific payload. Native acceptance currently covers macOS with Zotero
-9.0.6. This does not establish Windows/Linux compatibility.
+10.0.6. Windows and Linux have not been tested natively for this release.
 
 `node scripts/check-package.mjs` verifies the exact archive member allowlist and
 compares every member with the build source, including the full license. It
