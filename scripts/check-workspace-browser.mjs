@@ -115,6 +115,7 @@ try {
   assert.ok(widths.root <= widths.panel); assert.ok(widths.right <= widths.viewport)
   await page.getByRole('button', { name: '读当前页', exact: true }).click()
   await page.getByText('应结合区间估计与研究设计判断，原文第 2 页给出了估计范围。', { exact: true }).waitFor()
+  await page.getByText('全文 3 页', { exact: true }).waitFor()
   // Earlier results stay in the timeline above the new one, which is scrolled into view.
   assert.equal(await page.getByRole('heading', { name: '摘要带读', exact: true }).count(), 1)
   assert.ok(await page.evaluate(() => { const c = document.querySelector('.pmw-scroll'); return c.scrollHeight - c.scrollTop - c.clientHeight < 40 }))
@@ -262,7 +263,24 @@ try {
   await page.getByText('逐步出现的回答。', { exact: true }).waitFor()
   assert.equal(await page.locator('[aria-busy="true"]').count(), 0)
   assert.equal(await page.evaluate(() => PaperMindSidebar.sessionFor(__paper).messages.at(-1).content), '逐步出现的回答。')
+  await page.evaluate(() => {
+    window.fetch = async () => new Response('data: {"choices":[{"delta":{"content":"未写完的片段"}}]}\n\n',
+      { headers: { 'Content-Type': 'text/event-stream' } })
+  })
+  const promptBox = page.getByRole('textbox', { name: '继续追问', exact: true })
+  await promptBox.fill('断流后保留问题')
+  await page.getByRole('button', { name: '发送', exact: true }).click()
+  await page.getByText('回答未完成 · 未保存', { exact: true }).waitFor()
+  assert.equal(await promptBox.inputValue(), '断流后保留问题')
+  const partial = page.locator('article').filter({ hasText: '未写完的片段' })
+  assert.equal(await partial.count(), 1)
+  assert.equal(await partial.getByRole('button').count(), 0)
+  assert.equal(await page.evaluate(() => PaperMindSidebar.sessionFor(__paper).messages.at(-1).content), '逐步出现的回答。')
   await page.evaluate(() => { window.fetch = __plainFetch })
+  await page.getByRole('button', { name: '发送', exact: true }).click()
+  await page.waitForFunction(() => !PaperMindSidebar.sessionFor(__paper).busy)
+  assert.equal(await partial.count(), 0)
+  assert.equal(await promptBox.inputValue(), '')
   // Readers with another translation add-on can hide the popup's translate button.
   await page.evaluate(() => {
     Zotero.Prefs.set = (key, value) => { const prior = Zotero.Prefs.get; Zotero.Prefs.get = (k, global) => k === key ? value : prior(k, global) }
@@ -299,5 +317,5 @@ try {
   assert.equal(await page.locator('#papermind-panel').count(), 0)
   assert.deepEqual(errors, [])
   await assertPersonalTransport(page)
-  console.log(JSON.stringify({ ok: true, nativeZotero: false, artifacts, checks: ['timeline','dictation-focus','start-hint','missing-abstract','missing-pdf','no-automatic-request','narrow-dark-layout','retry-from-start','local-pdf-context','page-follow','selection','guide','cards','board-note','quiz','chat','storage-reload','abstract-card-source','fixed-composer','safe-text','inline-edit','menu-state','list-markdown','translate-toggle','streaming','card-translation','settings-pane','cleanup'] }))
+  console.log(JSON.stringify({ ok: true, nativeZotero: false, artifacts, checks: ['timeline','dictation-focus','start-hint','missing-abstract','missing-pdf','no-automatic-request','narrow-dark-layout','retry-from-start','local-pdf-context','page-follow','selection','guide','cards','board-note','quiz','chat','storage-reload','abstract-card-source','fixed-composer','safe-text','inline-edit','menu-state','list-markdown','translate-toggle','streaming','interrupted-stream','coverage','card-translation','settings-pane','cleanup'] }))
 } finally { await browser.close() }

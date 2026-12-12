@@ -82,11 +82,18 @@ Open **Settings** in the LitFinch reading pane, or go to **Zotero → Settings �
 
 ---
 
+## Upcoming changes (unreleased)
+
+- “用研雀精读” opens the local pane even with a saved server address. With `extensions.papermind.showWebEntry` enabled, use “导入到自建服务” to confirm the destination and paper. PDF upload is off by default.
+- Each reply shows how much text was provided, including gaps and excerpts. An interrupted reply stays visible temporarily. The question remains available for retry.
+- Cards keep links to selected passages and guided pages. A question without a selection records the reading position separately. Notes and briefs label the origin of each entry.
+- Restoring a backup retains card titles and creation dates. Export both copies first if you edited the paper on two computers. Restore replaces this paper’s records and keeps a local copy of the prior state.
+
 ## Data & Privacy
 
 | Destination | Scope |
 |---|---|
-| **Always stays local** | Original PDF files, API keys (Zotero Login Manager), and all reading cards, chats, quizzes, and briefs (`papermind-reading/` in your Zotero profile) |
+| **Stored locally** | Original PDF files, API keys (Zotero Login Manager), and all reading cards, chats, quizzes, and briefs (`papermind-reading/` in your Zotero profile) |
 | **Sent directly to your chosen AI endpoint** | Only the text required for the action you click (title + abstract for abstract reading; selected text for translation; paper text layer for guided reading and Q&A). No developer server sits in the middle and no external CLI subprocess is spawned |
 
 You can export and restore per-paper reading backups (JSON, excluding credentials and PDFs) from the workspace settings. See [PRIVACY.md](PRIVACY.md) for full details.

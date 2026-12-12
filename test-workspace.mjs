@@ -404,7 +404,20 @@ test('chat sends page text plus bounded whole-document background, never uploads
   assert.equal(payload.current_page, 2)
   assert.match(payload.paper_pages, /Results no association/)
   assert.equal(f.session.messages.length, 2)
-  assert.equal(f.session.messages[1].source.page, 2)
+  const reply = f.session.messages[1]
+  assert.equal(reply.source, null)
+  assert.equal(reply.readingPage, 2)
+  await f.workspace.capture(f.session, reply)
+  const card = f.workspace.state(f.session).cards[0]
+  assert.equal(card.source, null)
+  assert.equal(card.readingPage, 2)
+  const note = f.sidebar.noteHTML(f.session, card)
+  assert.match(note, /提问时停在第 2 页/)
+  assert.doesNotMatch(note, /open-pdf|返回原文|Current methods/)
+  await f.workspace.toBoard(f.session, card, '发现')
+  await f.workspace.exportBoard(f.session, true)
+  assert.doesNotMatch(f.notes[0].html, /open-pdf|返回原文|Current methods/)
+  assert.match(f.notes[0].html, /提问时停在第 2 页/)
   assert.equal(f.session.draft, '')
 })
 
@@ -535,7 +548,7 @@ test('a model too small for the whole paper gets selected pages once, and keeps 
   await f.workspace.run(f.session, 'chat', f.win)
   assert.equal(f.session.error, '')
   assert.equal(sent.length, 2)
-  assert.match(sent[1], /本次提供 \d+ 页/)
+  assert.match(sent[1], /本次提供 4\/4 页/)
   assert.equal(f.session.messages.at(-1).content, 'Answer from selected pages.')
   f.session.draft = 'And the results?'
   await f.workspace.run(f.session, 'chat', f.win)
@@ -675,4 +688,121 @@ test('pre-0.10.1 local reading records remain readable, migrate on persist, and 
   fresh.prefs.set(fresh.ctx.PaperMind.PREF_BASE, 'https://selfhost.example.test')
   const selfHosted = fresh.sidebar.sessionFor(fresh.paper)
   assert.equal(await fresh.workspace.legacyPath(selfHosted), null)
+  assert.deepEqual([...f.requests, ...fresh.requests], [])
+})
+
+test('mixed PDFs report missing text, extraction failures and page truncation separately', async () => {
+  const f = fixture()
+  f.pdf.getPage = async n => {
+    if (n === 3) throw Error('unavailable')
+    return { getTextContent: async () => ({ items: n === 2 ? [] : [{ str: n === 4 ? 'X'.repeat(60001) : 'Abstract' }] }) }
+  }
+  const packet = await f.context.collect(f.context.active(f.win, f.paper))
+  assert.match(packet.coverage, /2\/4 页文字.*第 2 页无可读文字.*1 页读取失败.*1 页仅提供节选/)
+  assert.doesNotMatch(packet.coverage, /全文/)
+  assert.match(packet.pages, /PDF 第 4 页 · 节选/)
+  assert.doesNotMatch(packet.pages, /PDF 第 [23] 页/)
+  await f.workspace.run(f.session, 'map', f.win)
+  assert.equal(latest(f).coverage, packet.coverage)
+  assert.ok(f.requests[0].payload.paper_pages.includes(packet.coverage))
+})
+
+test('whole-paper chat keeps a selection, page reading keeps its page, positions survive backup separately', async () => {
+  const f = fixture()
+  await f.workspace.run(f.session, 'page', f.win)
+  assert.equal(latest(f).source.page, 2)
+  f.session.source = { text: 'Excerpt', page: 1, attachmentKey: f.attachment.key, libraryID: 1 }
+  f.session.draft = 'What does this mean?'
+  await f.workspace.run(f.session, 'chat', f.win)
+  assert.equal(f.session.messages.at(-1).source.page, 1)
+  f.session.source = null
+  for (const page of [2, 3]) {
+    f.app.pdfViewer.currentPageNumber = page
+    f.session.draft = 'Explain the results'
+    await f.workspace.run(f.session, 'chat', f.win)
+    await f.workspace.capture(f.session, f.session.messages.at(-1))
+  }
+  const packet = JSON.parse(JSON.stringify(f.workspace.backup(f.session)))
+  const original = packet.record.cards[0]
+  assert.equal(original.title, 'Explain the results')
+  assert.match(original.created, /^\d{4}-/)
+  packet.record.cards[1].createdAt = packet.record.cards[1].created
+  delete packet.record.cards[1].created
+  const other = fixture()
+  await other.workspace.load(other.session)
+  other.workspace.state(other.session).interrupted = { mode: 'read', text: 'stale fragment' }
+  other.session.error = 'Previous generation failed'
+  await other.workspace.restore(other.session, packet)
+  assert.equal(other.workspace.state(other.session).interrupted, null)
+  assert.equal(other.session.error, '')
+  const cards = other.workspace.state(other.session).cards
+  assert.equal(cards.length, 2)
+  assert.equal(cards[0].title, original.title)
+  assert.equal(cards[0].created, original.created)
+  assert.equal(cards[1].createdAt, packet.record.cards[1].createdAt)
+  assert.equal(cards[0].readingPage, 2)
+  assert.equal(cards[1].readingPage, 3)
+  assert.ok(cards.every(c => !c.source))
+})
+
+test('note and mixed brief exports keep authorship even for identical content', async () => {
+  const f = fixture(), w = f.workspace.state(f.session)
+  f.session.source = { text: 'Shared text', page: 1, attachmentKey: f.attachment.key, libraryID: 1 }
+  await f.workspace.capture(f.session)
+  w.editing = 'new'; w.editDraft = 'Shared text'
+  await f.workspace.saveEdit(f.session)
+  await f.workspace.capture(f.session, { content: 'Shared text', question: 'What?', source: f.session.source })
+  assert.equal(w.cards.length, 3)
+  for (const card of w.cards) {
+    await f.sidebar.saveNote(f.session, card, true)
+    await f.workspace.toBoard(f.session, card, '方法')
+  }
+  assert.match(f.notes[0].html, /<strong>原文<\/strong>/)
+  assert.match(f.notes[1].html, /<strong>个人笔记<\/strong>/)
+  assert.doesNotMatch(f.notes[1].html, /AI 解读/)
+  assert.match(f.notes[2].html, /<strong>AI 解读<\/strong>/)
+  await f.workspace.exportBoard(f.session, true)
+  assert.match(f.notes[3].html, /【原文】Shared text.*【个人笔记】Shared text.*【AI 解读】Shared text/)
+  assert.doesNotMatch(f.notes[3].html, /<strong>AI 解读<\/strong>/)
+})
+
+test('a broken answer stays transient, keeps the question and cannot enter a retry or backup', async () => {
+  const f = fixture()
+  vm.runInContext(fs.readFileSync(new URL('ai.js', import.meta.url), 'utf8'), f.ctx)
+  f.ctx.PaperMind.ai = f.ctx.PaperMindAI
+  f.ctx.PaperMind.ai.config = () => ({ mode: 'api', base: 'http://localhost:8000', model: 'reader' })
+  f.ctx.PaperMind.ai.key = () => ''
+  f.win.TextDecoder = TextDecoder
+  f.win.fetch = async () => new Response('data: {"choices":[{"delta":{"content":"Unfinished"}}]}\n\ndata: {"error":{"message":"private"}}\n\n',
+    { headers: { 'Content-Type': 'text/event-stream' } })
+  f.session.draft = 'My question'
+  await f.workspace.run(f.session, 'chat', f.win)
+  assert.equal(f.session.draft, 'My question')
+  assert.equal(f.session.messages.length, 0)
+  assert.match(f.session.error, /未保存/)
+  assert.equal(f.workspace.state(f.session).interrupted.text, 'Unfinished')
+  await f.workspace.persist(f.session)
+  assert.doesNotMatch([...f.files.values()].join(''), /Unfinished/)
+  assert.doesNotMatch(JSON.stringify(f.workspace.backup(f.session)), /Unfinished/)
+  f.win.fetch = async (url, options) => {
+    assert.doesNotMatch(options.body, /Unfinished/)
+    return { ok: true, json: async () => ({ choices: [{ message: { content: 'Complete' } }] }) }
+  }
+  await f.workspace.run(f.session, 'chat', f.win)
+  assert.equal(f.session.messages.at(-1).content, 'Complete')
+  assert.equal(f.workspace.state(f.session).interrupted, null)
+})
+
+test('storage errors after complete generation do not create a second interrupted answer', async () => {
+  const f = fixture()
+  f.ctx.PaperMind.ai.request = async (win, endpoint, payload, signal, onDelta) => {
+    onDelta('Part')
+    return { ok: true, reply: 'Part and remainder' }
+  }
+  f.workspace.persist = async () => { throw Error('Failed to persist') }
+  f.session.draft = 'My question'
+  await f.workspace.run(f.session, 'chat', f.win)
+  assert.equal(f.session.error, 'Failed to persist')
+  assert.equal(f.session.messages.at(-1).content, 'Part and remainder')
+  assert.equal(f.workspace.state(f.session).interrupted, null)
 })

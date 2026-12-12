@@ -316,9 +316,9 @@ var PaperMind = {
     }), '确认 PDF 保存')
   },
 
-  // 「用研雀精读」在 Zotero 内阅读；「在研雀网页端打开」走原来的保存、上传、打开网页流程。
+  // 「用研雀精读」在 Zotero 内阅读；「导入到自建服务」走原来的保存、上传、打开网页流程。
   async openSelected(win, { web = false } = {}) {
-    if (!web && this.getBaseURL() === this.DEFAULT_BASE) {
+    if (!web) {
       this.sidebar?.focusPane(win)
       return
     }
@@ -342,9 +342,9 @@ var PaperMind = {
     }
     if (!await this.ensureConnection(win)) {
       // The account section is hidden in the panel, so say what the browser tab is for.
-      if (web && this.account) {
+      if (this.account) {
         Services.prompt.alert(win, '研雀', this.account.pending
-          ? `网页端需要先登录研雀账号。已在浏览器打开登录页，连接码：${this.account.pending.code}。\n确认后回到 Zotero，再点一次「在研雀网页端打开」。`
+          ? `网页端需要先登录研雀账号。已在浏览器打开登录页，连接码：${this.account.pending.code}。\n确认后回到 Zotero，再点一次「导入到自建服务」。`
           : '网页端登录未能开始：' + this.account.status)
       }
       return
@@ -353,12 +353,18 @@ var PaperMind = {
 
     try {
       const connection = this.connectionSnapshot()
+      const paper = this.buildPaper(item)
+      const includePdf = { value: false }
+      if (!Services.prompt.confirmCheck(win, '导入到自建服务',
+        `将题名、作者、摘要等文献信息发送到 ${connection.base} 并打开网页？\n\n${paper.title}`,
+        '同时上传 PDF（如有，目标为自建服务或其配置的 Vercel Blob）', includePdf)) return
+      this.requireCurrentConnection(connection)
       // 1. 保存元数据到 PaperMind 收藏库
       const saveResp = await win.fetch(base + '/api/library/save', {
         method: 'POST',
         headers: this.requestHeaders({ 'Content-Type': 'application/json' }, connection),
         redirect: 'error', credentials: 'omit',
-        body: JSON.stringify({ paper: this.buildPaper(item), chats: [] }),
+        body: JSON.stringify({ paper, chats: [] }),
       })
       await this.requireOk(saveResp, '保存文献')
       const saved = await saveResp.json()
@@ -368,7 +374,7 @@ var PaperMind = {
 
       // 2. 上传最佳 PDF 附件（没有就跳过，PaperMind 侧还能自动找 OA 全文）
       try {
-        const att = await item.getBestAttachment()
+        const att = includePdf.value ? await item.getBestAttachment() : null
         if (att && att.attachmentContentType === 'application/pdf') {
           const path = await att.getFilePathAsync()
           if (path) {
@@ -409,7 +415,7 @@ var PaperMind = {
       if (Zotero.Prefs.get(this.PREF_WEB_ENTRY, true) === true) {
         const web = doc.createXULElement('menuitem')
         web.id = this.WEB_MENU_ID
-        web.setAttribute('label', '在研雀网页端打开')
+        web.setAttribute('label', '导入到自建服务')
         web.addEventListener('command', () => this.openSelected(win, { web: true }))
         itemMenu.appendChild(web)
       }

@@ -3,6 +3,7 @@
 var PaperMindReaderContext = {
   cache: new WeakMap(),
   realms: new WeakMap(),
+  pageBudget: 60000,
   wholeBudget: 120000,
   partialBudget: 60000,
 
@@ -36,10 +37,10 @@ var PaperMindReaderContext = {
           if (!Array.isArray(data?.chars)) throw new Error('PDF 页面文字格式不受支持')
           return data.chars.filter(char => !char.ignorable).map(char =>
             (char.u ?? char.c ?? '') + (char.paragraphBreakAfter ? '\n\n' : char.lineBreakAfter ? '\n' : char.spaceAfter ? ' ' : '')
-          ).join('').trim().slice(0, 60000)
+          ).join('').trim().slice(0, this.pageBudget + 1)
         }
         const content = await (await pdf.getPage(page)).getTextContent()
-        return content.items.map(item => (item.str || '') + (item.hasEOL ? '\n' : ' ')).join('').trim().slice(0, 60000)
+        return content.items.map(item => (item.str || '') + (item.hasEOL ? '\n' : ' ')).join('').trim().slice(0, this.pageBudget + 1)
       })()
       entry.set(page, pending)
       pending.catch(() => entry.delete(page))
@@ -53,12 +54,14 @@ var PaperMindReaderContext = {
     if (!active?.pdf) return { pages: '', currentText: '', coverage: '未读取 PDF；仅有条目摘要', page: null }
     const { pdf, page } = active
     const currentText = await this.pageText(pdf, page).catch(() => '')
-    const texts = []
+    const texts = [], empty = []
     let chars = 0, scanned = 0, failed = 0, firstError = null
     const terms = [...new Set(String(query).toLowerCase().match(/[a-z0-9]{3,}|[\u4e00-\u9fff]{2,6}/g) || [])].slice(0, 24)
     for (let n = 1; n <= Math.min(pdf.numPages, 200); n++) {
       if (signal?.aborted) throw new Error('已停止读取 PDF。')
-      const text = await this.pageText(pdf, n).catch(error => { failed++; firstError ||= String(error.message || error).slice(0, 200); return '' })
+      const raw = await this.pageText(pdf, n).catch(error => { failed++; firstError ||= String(error.message || error).slice(0, 200); return null })
+      if (raw === '') empty.push(n)
+      const text = raw || ''
       texts.push({ n, text, score: terms.reduce((sum, term) => sum + (text.toLowerCase().includes(term) ? 1 : 0), 0) })
       scanned++
       chars += text.length
@@ -76,14 +79,20 @@ var PaperMindReaderContext = {
     let used = 0
     for (const entry of priority) {
       if (!entry.text || !whole && used >= budget) continue
-      const text = entry.text.slice(0, whole ? undefined : Math.min(12000, budget - used))
+      const text = entry.text.slice(0, whole ? this.pageBudget : Math.min(12000, budget - used))
       selected.push({ ...entry, text, truncated: text.length < entry.text.length })
       used += text.length + 40
     }
+    // Outside the bounded scan, ai.js attaches the current page beside the question.
+    const extraPage = page > scanned && Boolean(currentText)
     const pages = selected.sort((a, b) => a.n - b.n)
       .map(x => `[PDF 第 ${x.n} 页${x.truncated ? ' · 节选' : ''}]\n${x.text}`).join('\n\n')
-    const coverage = whole && !failed ? `全文 ${pdf.numPages} 页`
-      : `本地检查 ${scanned}/${pdf.numPages} 页${failed ? `，${failed} 页读取失败` : ''}；本次提供 ${selected.length} 页文字或节选，不代表全部内容`
+    const excerpts = selected.filter(x => x.truncated).length + Number(extraPage && currentText.length > 20000)
+    const coverage = whole && selected.length === pdf.numPages && !excerpts ? `全文 ${pdf.numPages} 页`
+      : [`本次提供 ${selected.length + Number(extraPage)}/${pdf.numPages} 页文字`,
+        empty.length && `第 ${empty.slice(0, 8).join('、')}${empty.length > 8 ? ' 等' : ''} 页无可读文字`,
+        failed && `${failed} 页读取失败`, excerpts && `${excerpts} 页仅提供节选`,
+        '不代表全部内容'].filter(Boolean).join('，')
     return { pages: `[读取范围：${coverage}]\n${pages}`, currentText: currentText.slice(0, 20000), coverage, page, firstError }
   },
 }

@@ -796,9 +796,12 @@ var PaperMindSidebar = {
     const esc = value => this.escapeHTML(value)
     const paragraphs = value => esc(value).replace(/\n/g, '<br/>')
     const source = message.source
-    return `<h2>研雀 · ${esc(message.question)}</h2><p>${esc(session.paper.getField('title'))}</p>`
-      + (source ? `<p><a href="${esc(this.sourceURL(source))}">返回原文${source.page ? ` · PDF 第 ${source.page} 页` : ''}</a></p><blockquote>${paragraphs(source.text)}</blockquote>` : '<p>本次未附选段；上下文为条目题名、摘要及此前对话（如有）。</p>')
-      + `<p><strong>AI 解读</strong></p><p>${paragraphs(message.content)}</p>`
+    const origin = message.origin || (message.role === 'assistant' ? 'AI 解读' : '阅读记录')
+    return `<h2>研雀 · ${esc(message.question || message.title || '阅读卡片')}</h2><p>${esc(session.paper.getField('title'))}</p>`
+      + (source ? `<p><a href="${esc(this.sourceURL(source))}">返回原文${source.page ? ` · PDF 第 ${source.page} 页` : ''}</a></p><blockquote>${paragraphs(source.text)}</blockquote>` : '')
+      + (message.readingPage ? `<p>提问时停在第 ${esc(message.readingPage)} 页</p>` : '')
+      + (origin === '单篇汇报' ? '' : `<p><strong>${esc(origin)}</strong></p>`)
+      + `<p>${paragraphs(message.content)}</p>`
       + (message.translation ? `<p><strong>译文</strong></p><p>${paragraphs(message.translation)}</p>` : '')
   },
 
@@ -818,7 +821,7 @@ var PaperMindSidebar = {
       note.setNote(this.noteHTML(session, message))
       message.noteID = await note.saveTx()
       session.error = ''
-      session.status = '已保存为当前文献的子笔记，包含原文及页码链接。'
+      session.status = '已保存为当前文献的子笔记。'
     } catch (error) {
       session.error = `保存失败：${error.message}`
     } finally {

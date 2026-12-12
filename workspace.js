@@ -193,10 +193,12 @@ var PaperMindWorkspace = {
     const source = (message ? message.source : session.source) || null
     const text = message ? message.content : source?.text
     if (!text) { session.error = '先划选原文，或生成一条带读结果。'; this.sidebar.refresh(session); return }
-    if (!w.cards.some(card => card.content === text && this.sameSource(card.source, source))) {
+    const origin = message ? (message.origin || 'AI 解读') : '原文'
+    if (!w.cards.some(card => card.content === text && card.origin === origin
+      && card.readingPage === message?.readingPage && this.sameSource(card.source, source))) {
       const card = { id: Zotero.getMainWindow().crypto.randomUUID(), content: text,
         title: message?.question || '原文摘录', source: source ? { ...source } : null,
-        origin: message ? (message.origin || 'AI 解读') : '原文', created: new Date().toISOString() }
+        readingPage: message?.readingPage, origin, created: new Date().toISOString() }
       w.cards.push(card)
       await this.persist(session)
       if (!message) void this.translateCard(session, card)
@@ -222,7 +224,8 @@ var PaperMindWorkspace = {
     const clean = value => {
       if (!value || typeof value.content !== 'string' || value.content.length > 200000) throw new Error('阅读备份中的文字记录无效。')
       const next = { content: value.content }
-      for (const key of ['id', 'question', 'display', 'coverage', 'origin', 'section', 'createdAt', 'translation', 'kind']) if (typeof value[key] === 'string') next[key] = value[key].slice(0, 10000)
+      for (const key of ['id', 'title', 'question', 'display', 'coverage', 'origin', 'section', 'created', 'createdAt', 'translation', 'kind']) if (typeof value[key] === 'string') next[key] = value[key].slice(0, 10000)
+      if (Number.isSafeInteger(value.readingPage) && value.readingPage > 0) next.readingPage = value.readingPage
       if (['user', 'assistant'].includes(value.role)) next.role = value.role
       const source = value.source
       if (source && typeof source.text === 'string' && /^[A-Z0-9]{8}$/.test(source.attachmentKey || '')) {
@@ -250,6 +253,8 @@ var PaperMindWorkspace = {
     if (prior) await IOUtils.copy(prior, path + '.before-restore-' + Date.now() + '.json', { noOverwrite: true })
     await IOUtils.writeJSON(path, data, { tmpPath: path + '.tmp', mode: 'overwrite', permissions: 0o600 })
     Object.assign(w, { cards: data.cards, board: data.board, guide: null, quiz: data.quiz, boardExport: null, storageError: '' })
+    w.interrupted = null; w.coverage = ''
+    session.status = ''; session.error = ''
     session.messages = data.messages; session.draft = data.draft
     this.foldGuide(session, data.guide)
     this.sidebar.refresh(session)
@@ -284,9 +289,11 @@ var PaperMindWorkspace = {
     await this.load(session)
     const w = this.state(session)
     if (!w.loaded || !this.boardSections.includes(section)) return
-    if (!w.board.some(x => x.section === section && x.content === item.content && this.sameSource(x.source, item.source))) {
+    const origin = item.origin || 'AI 解读'
+    if (!w.board.some(x => x.section === section && x.content === item.content && x.origin === origin
+      && x.readingPage === item.readingPage && this.sameSource(x.source, item.source))) {
       w.board.push({ id: Zotero.getMainWindow().crypto.randomUUID(), section, content: item.content,
-        source: item.source ? { ...item.source } : null, origin: item.origin || 'AI 解读',
+        source: item.source ? { ...item.source } : null, origin, readingPage: item.readingPage,
         ...(item.translation ? { translation: item.translation } : {}) })
       await this.persist(session)
     }
@@ -297,8 +304,10 @@ var PaperMindWorkspace = {
     const w = this.state(session)
     if (!w.board.length) return
     const content = this.boardSections.map(section => section + '\n' + w.board.filter(x => x.section === section)
-      .map(x => x.content + (x.translation ? `\n译文：${x.translation}` : '') + (x.source ? `\n原文：${this.sidebar.sourceURL(x.source)}` : '')).join('\n\n')).join('\n\n')
-    const message = w.boardExport?.content === content ? w.boardExport : { question: '单篇汇报', content, source: null }
+      .map(x => `【${x.origin || '阅读记录'}】${x.content}`
+        + (x.readingPage ? `\n提问时停在第 ${x.readingPage} 页` : '')
+        + (x.translation ? `\n译文：${x.translation}` : '') + (x.source ? `\n原文：${this.sidebar.sourceURL(x.source)}` : '')).join('\n\n')).join('\n\n')
+    const message = w.boardExport?.content === content ? w.boardExport : { question: '单篇汇报', content, source: null, origin: '单篇汇报' }
     w.boardExport = message
     await this.sidebar.saveNote(session, message, editable)
     await this.persist(session)
@@ -313,6 +322,7 @@ var PaperMindWorkspace = {
     const activeSnapshot = active ? { ...active } : null
     const controller = new win.AbortController()
     const request = ++session.request
+    w.interrupted = null
     session.busy = true; session.controller = controller; session.error = ''; session.status = action === 'abstract' ? '正在读取条目摘要…' : '正在读取本地论文…'
     this.sidebar.refresh(session)
     const current = () => request === session.request && this.sidebar.sessionFor(session.paper) === session && !controller.signal.aborted
@@ -382,10 +392,13 @@ var PaperMindWorkspace = {
       }
       if (!current()) return
       if (!data.ok || !data.reply) throw new Error(data.error || data.reply || '没有收到内容，请重试。')
-      const pageSource = activeSnapshot && context.page ? { text: context.currentText, page: context.page,
+      w.streaming = null
+      const pageSource = action === 'page' && activeSnapshot && context.page ? { text: context.currentText, page: context.page,
         attachmentKey: activeSnapshot.attachment.key, libraryID: activeSnapshot.attachment.libraryID } : null
       const result = { role: 'assistant', content: String(data.reply), question,
-        source: source || (['page', 'chat'].includes(action) ? pageSource : null), coverage: context.coverage }
+        source: source || pageSource, coverage: context.coverage }
+      // A reader's position says nothing about the evidence behind a whole-paper answer.
+      if (action === 'chat' && !source && context.page) result.readingPage = context.page
       if (action.startsWith('quiz')) {
         if (action === 'quiz') w.quiz = []
         w.quiz.push({ role: 'user', content: userMessage }, result); w.mode = 'quiz'
@@ -399,6 +412,11 @@ var PaperMindWorkspace = {
       }
       session.status = ''; await this.persist(session)
     } catch (error) {
+      if (request === session.request && w.streaming?.request === request && w.streaming.text
+        && this.sidebar.sessionFor(session.paper) === session) {
+        // Display only. Never persist a fragment or append it to the next prompt.
+        w.interrupted = { mode: w.streaming.mode, text: w.streaming.text }
+      }
       if (request === session.request) session.error = controller.signal.aborted ? '已停止或等待超时，可重试。' : error.message
     } finally {
       if (timer) win.clearTimeout(timer)
@@ -506,6 +524,12 @@ var PaperMindWorkspace = {
     }
     // The partial answer shows only while its own request is running.
     const live = session.busy && w.streaming?.mode === w.mode ? w.streaming : null
+    const interruptedCard = () => {
+      if (w.interrupted?.mode !== w.mode) return
+      const card = el('article', null, content, 'pmw-card')
+      resultHead(card, '回答未完成 · 未保存', null)
+      el('div', w.interrupted.text, card, 'pmw-text')
+    }
     const streamCard = parent => {
       const card = el('article', null, parent, 'pmw-card')
       card.setAttribute('aria-busy', 'true')
@@ -518,7 +542,8 @@ var PaperMindWorkspace = {
       el('div', '译文', box, 'pmw-muted')
       el('div', text, box, 'pmw-text')
     }
-    const saved = result => w.cards.some(card => card.content === result.content && this.sameSource(card.source, result.source || null))
+    const saved = result => w.cards.some(card => card.content === result.content
+      && card.origin === (result.origin || 'AI 解读') && card.readingPage === result.readingPage && this.sameSource(card.source, result.source || null))
     // Every refresh rebuilds the DOM, so open menus are remembered by result.
     const toBoardMenu = (row, result) => {
       const menu = el('details', null, row, 'pmw-menu')
@@ -547,6 +572,7 @@ var PaperMindWorkspace = {
       if (w.focusEdit) { w.focusEdit = false; win.setTimeout(() => area.isConnected && area.focus(), 0) }
     }
     const actions = (parent, result) => {
+      if (result.coverage) el('div', result.coverage, parent, 'pmw-muted')
       const row = el('div', null, parent, 'pmw-actions')
       if (saved(result)) button(row, '✓ 已存卡片', () => {}, true)
       else button(row, '存为卡片', () => this.capture(session, result), !w.loaded)
@@ -601,6 +627,7 @@ var PaperMindWorkspace = {
         actions(box, message)
       }
       if (live) streamCard(content)
+      else interruptedCard()
       button(content, w.quiz.length ? '换一道题' : '出一道题', () => this.run(session, 'quiz', win), busy).className = w.quiz.length ? '' : 'pmw-primary'
       if (w.quiz.length) {
         const answer = el('textarea', null, content); answer.value = w.quizDraft
@@ -619,6 +646,7 @@ var PaperMindWorkspace = {
       for (const card of w.cards) {
         const node = el('article', null, content, 'pmw-card')
         resultHead(node, card.origin, card.source)
+        if (card.readingPage) el('div', `提问时停在第 ${card.readingPage} 页`, node, 'pmw-muted')
         if (w.editing === card) { editor(node); continue }
         el('div', card.content, node, 'pmw-text')
         if (card.translation) translationBlock(node, card.translation)
@@ -653,7 +681,7 @@ var PaperMindWorkspace = {
           sidebar.renderAnswer(el('div', null, ask, 'pmw-text'), live.prompt)
         }
         streamCard(content)
-      }
+      } else interruptedCard()
     }
     const footer = el('footer', null, root)
     const controls = el('div', null, footer, 'pmw-actions')

@@ -152,30 +152,45 @@ var PaperMindAI = {
         content = await this.readStream(win, response, onDelta)
       } else {
         const data = await response.json()
+        this.checkCompletion(data)
         content = data.choices?.[0]?.message?.content
       }
     } else throw new Error('公共 AI 已关闭，请先连接个人 AI。')
     if (signal?.aborted || revision !== this.revision) throw new Error('AI 连接已改变或请求已取消，未保存本次结果。')
     if (typeof content !== 'string' || !content.trim()) throw new Error('AI 未返回文字，请检查所选模型。')
-    return { ok: true, [endpoint === '/api/translate' ? 'translated' : endpoint === '/api/deep-read/guide' ? 'guide' : 'reply']: content.slice(0, 150000) }
+    if (content.length > 150000) throw new Error('回答超过长度上限，未保存。请缩小问题范围后重试。')
+    return { ok: true, [endpoint === '/api/translate' ? 'translated' : endpoint === '/api/deep-read/guide' ? 'guide' : 'reply']: content }
   },
-  // OpenAI-compatible server-sent events: one JSON chunk per "data:" line, ended by [DONE].
+  checkCompletion(packet) {
+    if (packet?.error || packet?.type === 'error') throw new Error('AI 服务中断，未保存本次回答。请重试。')
+    const reason = packet?.choices?.[0]?.finish_reason
+    if (reason && reason !== 'stop') throw new Error('AI 未完成回答，未保存。请缩小问题范围后重试。')
+    return reason === 'stop'
+  },
+  // An EOF alone cannot distinguish a completed reply from a broken connection.
   async readStream(win, response, onDelta) {
     const reader = response.body.getReader(), decoder = new win.TextDecoder()
-    let buffer = '', text = ''
+    let buffer = '', text = '', finished = false
     for (;;) {
       const { value, done } = await reader.read()
       buffer += decoder.decode(value || new Uint8Array(), { stream: !done })
       const lines = buffer.split('\n'); buffer = done ? '' : lines.pop()
       for (const line of lines) {
+        if (/^event:\s*error\s*$/.test(line)) throw new Error('AI 服务中断，未保存本次回答。请重试。')
         if (!line.startsWith('data:')) continue
         const data = line.slice(5).trim()
         if (data === '[DONE]') return text
-        let delta
-        try { delta = JSON.parse(data).choices?.[0]?.delta?.content } catch { continue }
+        if (!data) continue
+        let packet
+        try { packet = JSON.parse(data) } catch { throw new Error('AI 回答数据不完整，未保存。请重试。') }
+        if (this.checkCompletion(packet)) finished = true
+        const delta = packet.choices?.[0]?.delta?.content
         if (typeof delta === 'string' && delta) { text += delta; onDelta(text) }
       }
-      if (done) return text
+      if (done) {
+        if (!finished) throw new Error('AI 回答中断，未保存。请重试。')
+        return text
+      }
     }
   },
   async test(win) {

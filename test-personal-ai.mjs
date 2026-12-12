@@ -262,3 +262,23 @@ test('discovery bounds untrusted model rows and keeps arbitrary custom models av
   f.win.fetch = async () => ({ ok: false, status: 404, text: async () => 'private upstream body' })
   await assert.rejects(f.ai.models(f.win, { mode: 'api', base: 'http://localhost/v1' }), e => /404/.test(e.message) && !e.message.includes('private'))
 })
+
+test('SSE accepts stop or DONE but rejects incomplete replies and provider errors', async () => {
+  const f = fixture()
+  await f.ai.save({ mode: 'api', base: 'http://localhost:8000', model: 'reader' })
+  f.win.TextDecoder = TextDecoder
+  const run = tail => {
+    f.win.fetch = async () => new Response('data: {"choices":[{"delta":{"content":"回答"}}]}\n\n' + tail,
+      { headers: { 'Content-Type': 'text/event-stream' } })
+    return f.ai.request(f.win, '/api/chat', {}, undefined, () => {})
+  }
+  for (const tail of ['data: [DONE]\n', 'data: {"choices":[{"finish_reason":"stop"}]}']) {
+    assert.equal((await run(tail)).reply, '回答')
+  }
+  for (const tail of ['', 'event: error\n\ndata: [DONE]', 'data: {"error":{"message":"private details"}}\n\ndata: [DONE]',
+    'data: {"choices":[{"finish_reason":"length"}]}\n\ndata: [DONE]', 'data: {"choices":\n\ndata: [DONE]']) {
+    await assert.rejects(run(tail), error => /未保存/.test(error.message) && !/private details/.test(error.message))
+  }
+  f.win.fetch = async () => ({ ok: true, json: async () => ({ choices: [{ finish_reason: 'length', message: { content: 'cut' } }] }) })
+  await assert.rejects(f.ai.request(f.win, '/api/chat', {}), /未完成回答/)
+})
