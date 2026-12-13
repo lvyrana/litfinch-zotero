@@ -10,7 +10,7 @@
 阅读记录留在本机，AI 直连个人 API 或本机模型。
 
 <p>
-  <a href="https://github.com/lvyrana/litfinch-zotero/releases/latest"><img src="https://img.shields.io/badge/version-0.10.3-1E3A5F?style=flat-square" alt="Version 0.10.3"></a>
+  <a href="https://github.com/lvyrana/litfinch-zotero/releases/latest"><img src="https://img.shields.io/badge/version-0.10.4-1E3A5F?style=flat-square" alt="Version 0.10.4"></a>
   <img src="https://img.shields.io/badge/Zotero-7%E2%80%9310-2F6652?style=flat-square" alt="Zotero 7-10">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-4A5568?style=flat-square" alt="AGPL-3.0-only"></a>
   <img src="https://img.shields.io/badge/data-local--first-2F6652?style=flat-square" alt="Local-First">
@@ -100,9 +100,13 @@
 
 设置中另提供两项独立开关：**划词时显示「翻译」按钮**、**划词存卡片时自动附中文译文**。
 
-**Gemini（源码版）**　使用 Google 官方兼容地址 `https://generativelanguage.googleapis.com/v1beta/openai` 时，精读和翻译列表会标出已知的新用户限制。检查连接仅获取模型列表，未标注的模型也可能需要额外权限。如果 Google 提示新用户无法使用 `gemini-2.5-flash`，可将对应模型换成 `gemini-3.5-flash-lite` 并保存。翻译留空时沿用精读模型。
+**Gemini**　使用 Google 官方兼容地址 `https://generativelanguage.googleapis.com/v1beta/openai` 时，精读和翻译列表会标出已知的新用户限制。检查连接仅获取模型列表，未标注的模型也可能需要额外权限。如果 Google 提示新用户无法使用 `gemini-2.5-flash`，可将对应模型换成 `gemini-3.5-flash-lite` 并保存。翻译留空时沿用精读模型。
 
 ---
+
+## 0.10.4 更新内容
+
+Google 官方兼容接口的模型列表会标注已知的新用户限制。手填模型名也会提示。检查连接兼容带或不带 `models/` 的写法，生成被明确拒绝时会指出受影响的模型设置。
 
 ## 0.10.3 更新内容
 

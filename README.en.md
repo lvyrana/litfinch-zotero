@@ -12,7 +12,7 @@ All reading records stay local; AI connects directly to your personal API or loc
 > **UI Language Note:** The plugin interface and default AI prompts are currently in Simplified Chinese (designed for Chinese-speaking researchers reading English and Chinese papers).
 
 <p>
-  <a href="https://github.com/lvyrana/litfinch-zotero/releases/latest"><img src="https://img.shields.io/badge/version-0.10.3-1E3A5F?style=flat-square" alt="Version 0.10.3"></a>
+  <a href="https://github.com/lvyrana/litfinch-zotero/releases/latest"><img src="https://img.shields.io/badge/version-0.10.4-1E3A5F?style=flat-square" alt="Version 0.10.4"></a>
   <img src="https://img.shields.io/badge/Zotero-7%E2%80%9310-2F6652?style=flat-square" alt="Zotero 7-10">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-4A5568?style=flat-square" alt="AGPL-3.0-only"></a>
   <img src="https://img.shields.io/badge/data-local--first-2F6652?style=flat-square" alt="Local-First">
@@ -80,9 +80,13 @@ Open **Settings** in the LitFinch reading pane, or go to **Zotero → Settings �
 | **Personal API** (OpenAI-compatible) | Any OpenAI-compatible API endpoint or proxy key | Stored in Zotero's local Login Manager (never written to plain prefs) | Enter your HTTPS Base URL (including `/v1`) and API key, click **Fetch Available Models**, and optionally pick separate models for reading and translation |
 | **Local Model** (Ollama, LM Studio, etc.) | Offline or private local setups | Runs completely on your machine | Enter an HTTP loopback URL (`localhost`, `127.0.0.1`, or `[::1]`); remote endpoints strictly require HTTPS |
 
-**Gemini (source build)** — On Google's official OpenAI-compatible endpoint, both model pickers flag known restrictions for new users. The connection check only fetches the list. Unmarked entries may still require access. If Google rejects `gemini-2.5-flash` for new users, try `gemini-3.5-flash-lite` and save the affected setting. Translation uses the reading model when its own field is blank.
+**Gemini** — On Google's official OpenAI-compatible endpoint, both model pickers flag known restrictions for new users. The connection check only fetches the list. Unmarked entries may still require access. If Google rejects `gemini-2.5-flash` for new users, try `gemini-3.5-flash-lite` and save the affected setting. Translation uses the reading model when its own field is blank.
 
 ---
+
+## What changed in 0.10.4
+
+Both Gemini model pickers flag known restrictions for new users. Typed names get the same warnings. The connection check recognizes Google model IDs with or without `models/`. Explicit new-user errors identify the setting to change.
 
 ## What changed in 0.10.3
 
