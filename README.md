@@ -100,6 +100,8 @@
 
 设置中另提供两项独立开关：**划词时显示「翻译」按钮**、**划词存卡片时自动附中文译文**。
 
+**Gemini（源码版）**　使用 Google 官方兼容地址 `https://generativelanguage.googleapis.com/v1beta/openai` 时，精读和翻译列表会标出已知的新用户限制。检查连接仅获取模型列表，未标注的模型也可能需要额外权限。如果 Google 提示新用户无法使用 `gemini-2.5-flash`，可将对应模型换成 `gemini-3.5-flash-lite` 并保存。翻译留空时沿用精读模型。
+
 ---
 
 ## 0.10.3 更新内容

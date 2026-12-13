@@ -14,6 +14,45 @@ var PaperMindAI = {
     return url.href.replace(/\/+$/, '')
   },
   key(base) { return base ? (Services.logins.findLogins(base, null, this.realm)[0]?.password || '') : '' },
+  // Only Google's compatibility endpoint treats these two spellings as aliases.
+  googleAPI(base) {
+    return /^https:\/\/generativelanguage\.googleapis\.com(?::443)?\/v1(?:beta)?\/openai\/*$/i.test(String(base).trim())
+  },
+  modelId(base, id) {
+    return this.googleAPI(base) ? String(id).replace(/^models\//, '') : id
+  },
+  googleRestrictions: new Set(),
+  accessLabel(base, model, savedKey = true) {
+    if (!this.googleAPI(base)) return ''
+    const id = this.modelId(base, model)
+    if (savedKey && this.googleRestrictions.has(id)) return '不向新用户开放'
+    // 2026-12-13: actual Flash 404 and https://aistudio.google.com/docs/deprecations
+    if (id === 'gemini-2.5-flash') return '新用户可能受限'
+    if (id === 'gemini-2.5-flash-lite') return '需有 Gemini 2.5 使用记录'
+    return ''
+  },
+  alternative(ids) {
+    return ids.some(id => id === 'gemini-2.5-flash' || id === 'gemini-2.5-flash-lite') ? ' gemini-3.5-flash-lite' : '其他文本模型'
+  },
+  accessNotice({ base, model, translationModel }, savedKey = true) {
+    if (!this.googleAPI(base)) return ''
+    const shared = !translationModel || this.modelId(base, translationModel) === this.modelId(base, model)
+    const fields = shared ? [['精读和翻译', model]] : [['精读', model], ['翻译', translationModel]]
+    const notes = []
+    for (const [role, id] of fields) {
+      const label = this.accessLabel(base, id, savedKey)
+      if (label) notes.push(role + '模型' + (label === '新用户可能受限' ? '对新用户可能有限制' : label) + '。')
+    }
+    if (!notes.length) return ''
+    return notes.join('') + '可改选' + this.alternative(fields.map(([, id]) => this.modelId(base, id))) + '。'
+  },
+  newUserRestriction(detail) {
+    try {
+      const data = JSON.parse(detail)
+      const message = (Array.isArray(data) ? data[0] : data)?.error?.message
+      return typeof message === 'string' && /\b(?:no longer|not) available to new users\b/i.test(message)
+    } catch { return false }
+  },
   checkedKey(value) {
     const key = String(value).trim()
     if (!key || /[\r\n]/.test(value) || /[^\x21-\x7E]/.test(key)) {
@@ -57,6 +96,7 @@ var PaperMindAI = {
       }
       if (!this.key(next.base) && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(?=[:/]|$)/.test(next.base)) throw new Error('请填写自己的 API 密钥。')
     }
+    if (key || next.base !== this.config().base) this.googleRestrictions.clear()
     Zotero.Prefs.set(this.pref, JSON.stringify(next), true)
     this.revision++
     this.status = next.mode === 'none' ? 'AI 已关闭，本地阅读记录保留。' : '连接设置已保存到本机。'
@@ -64,6 +104,7 @@ var PaperMindAI = {
   async forgetKey() {
     const base = this.config().base
     if (base) for (const entry of Services.logins.findLogins(base, null, this.realm)) Services.logins.removeLogin(entry)
+    this.googleRestrictions.clear()
     this.revision++; this.status = '已移除当前服务的本机密钥。'
   },
   async ensure(win) {
@@ -136,10 +177,23 @@ var PaperMindAI = {
         headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: 'Bearer ' + key } : {}) },
         body: JSON.stringify({ model: config.model, messages, stream }),
       })
-      let response = await post(Boolean(onDelta))
-      if (onDelta && !response.ok && [400, 404, 415, 422].includes(response.status)) response = await post(false)
-      if (!response.ok) {
+      const google = this.googleAPI(base), id = this.modelId(base, config.model)
+      const send = async stream => {
+        const response = await post(stream)
+        if (!google || response.status !== 404) return response
         const detail = await response.text?.().catch(() => '') || ''
+        if (this.newUserRestriction(detail)) {
+          if (signal?.aborted || revision !== this.revision) throw new Error('AI 连接已改变或请求已取消。')
+          this.googleRestrictions.add(id)
+          const field = endpoint !== '/api/translate' ? '精读' : saved.translationModel ? '翻译' : '翻译沿用的精读'
+          throw new Error('Google 返回 HTTP 404，' + field + '模型不向新用户开放。请在「连接个人 AI」中改选' + this.alternative([id]) + '，然后保存连接。')
+        }
+        return response
+      }
+      let response = await send(Boolean(onDelta))
+      if (onDelta && !response.ok && [400, 404, 415, 422].includes(response.status)) response = await send(false)
+      if (!response.ok) {
+        const detail = [400, 413, 422].includes(response.status) ? await response.text?.().catch(() => '') || '' : ''
         // Whole-paper requests can exceed a small model's context; the caller retries with fewer pages.
         const inputError = detail.slice(0, 2000)
         if ([400, 413, 422].includes(response.status) && !/per minute|rate limit|\bTPM\b|\bRPM\b/i.test(inputError)
@@ -159,6 +213,7 @@ var PaperMindAI = {
     if (signal?.aborted || revision !== this.revision) throw new Error('AI 连接已改变或请求已取消，未保存本次结果。')
     if (typeof content !== 'string' || !content.trim()) throw new Error('AI 未返回文字，请检查所选模型。')
     if (content.length > 150000) throw new Error('回答超过长度上限，未保存。请缩小问题范围后重试。')
+    if (this.googleAPI(config.base)) this.googleRestrictions.delete(this.modelId(config.base, config.model))
     return { ok: true, [endpoint === '/api/translate' ? 'translated' : endpoint === '/api/deep-read/guide' ? 'guide' : 'reply']: content }
   },
   checkCompletion(packet) {
@@ -196,11 +251,12 @@ var PaperMindAI = {
   async test(win) {
     const config = this.config()
     if (config.mode !== 'api') throw new Error('先保存 AI 设置。')
-    const models = await this.models(win, config)
+    const models = new Set((await this.models(win, config)).map(id => this.modelId(config.base, id)))
     const missing = [['精读', config.model], ['翻译', config.translationModel || config.model]]
-      .filter(([, model]) => !models.includes(model)).map(([label]) => label)
-    return missing.length ? `已连接，模型列表中未找到${missing.join('、')}模型；请核对对应模型名称。`
-      : '连接成功，模型列表包含精读和翻译模型；尚未测试生成。'
+      .filter(([, model]) => !models.has(this.modelId(config.base, model))).map(([label]) => label)
+    const notice = this.accessNotice(config)
+    if (missing.length) return '已连接，模型列表中未找到' + missing.join('、') + '模型；请核对对应模型名称。' + notice
+    return notice ? '已获取模型列表，尚未测试生成。' + notice : '连接成功，模型列表包含精读和翻译模型；尚未测试生成。'
   },
   render(win, parent, el, button, refresh) {
     const config = this.config()
@@ -224,6 +280,18 @@ var PaperMindAI = {
     const model = field('精读模型', config.model || '')
     const translationModel = field('翻译模型（留空使用精读模型）', config.translationModel || '')
     const key = field('个人 API 密钥（留空保留当前服务已存密钥）', '', 'password'); api.append(key.parentNode)
+    const form = () => ({ mode: mode.value, base: base.value, model: model.value.trim(), translationModel: translationModel.value.trim() })
+    const notice = el('p', null, parent)
+    notice.setAttribute('role', 'status')
+    notice.style.cssText = 'border-inline-start:3px solid currentColor;padding-inline-start:8px;overflow-wrap:anywhere'
+    const updateNotice = () => {
+      notice.textContent = mode.value === 'api' ? this.accessNotice(form(), !key.value) : ''
+      notice.hidden = !notice.textContent
+    }
+    const syncOption = (select, value) => {
+      const id = this.modelId(base.value, value.trim())
+      select.value = Array.from(select.options).find(option => this.modelId(base.value, option.value) === id)?.value || ''
+    }
     // Each model reads as one field: type a name, or pick from the list just below.
     const selectors = [model, translationModel].map((input, index) => {
       const wrap = el('label', null, parent)
@@ -233,21 +301,23 @@ var PaperMindAI = {
       const select = el('select', null, wrap)
       select.setAttribute('aria-label', index ? '从列表选择翻译模型' : '从列表选择精读模型')
       select.style.cssText = 'display:block;width:100%;margin:0 0 12px'
-      select.addEventListener('change', () => { if (select.value) input.value = select.value })
-      input.addEventListener('input', () => { select.value = input.value })
+      select.addEventListener('change', () => { if (select.value) input.value = select.value; updateNotice() })
+      input.addEventListener('input', () => { syncOption(select, input.value); updateNotice() })
       return select
     })
     const setOptions = ids => selectors.forEach((select, index) => {
       select.replaceChildren()
       const placeholder = el('option', ids.length ? `从列表选择（${ids.length} 个）` : '点「获取可用模型」后可从列表选择', select); placeholder.value = ''
-      for (const id of ids) { const option = el('option', id, select); option.value = id }
-      select.value = [model, translationModel][index].value
-      if (select.selectedIndex < 0) select.value = ''
+      for (const id of ids) {
+        const label = this.accessLabel(base.value, id, !key.value)
+        const option = el('option', label ? id + ' · ' + label : id, select)
+        option.value = id
+      }
+      syncOption(select, [model, translationModel][index].value)
       select.disabled = !ids.length
     })
     let listRevision = 0
     const invalidate = () => { listRevision++; setOptions([]) }
-    const form = () => ({ mode: mode.value, base: base.value, model: model.value, translationModel: translationModel.value })
     button(picker, '获取可用模型', async () => {
       const request = ++listRevision, revision = this.revision, connection = form()
       status.textContent = '正在获取模型列表…'
@@ -261,13 +331,14 @@ var PaperMindAI = {
         status.textContent = error.name === 'AbortError' ? '获取模型超时，已保留当前输入，可重试或手动填写。' : '获取模型失败，已保留当前输入。' + error.message
       }
     })
-    el('p', '选择支持文本对话的模型。列表由当前服务提供，也可手动填写；精读与翻译可随时分别更换。', picker)
+    el('p', '请选择支持文本对话的模型，也可手动填写。列表仅标注已知限制，未标注的模型也可能需要开通权限。', picker)
     const show = () => {
       api.hidden = mode.value !== 'api'
       picker.hidden = model.parentNode.hidden = translationModel.parentNode.hidden = mode.value === 'none'
       selectors.forEach(select => { select.parentNode.hidden = mode.value === 'none' })
+      updateNotice()
     }
-    for (const input of [base, key]) input.addEventListener('input', () => { invalidate(); status.textContent = '连接信息已更改，可重新获取模型；输入尚未保存。' })
+    for (const input of [base, key]) input.addEventListener('input', () => { invalidate(); updateNotice(); status.textContent = '连接信息已更改，可重新获取模型；输入尚未保存。' })
     setOptions([])
     mode.addEventListener('change', () => {
       invalidate()
@@ -280,6 +351,7 @@ var PaperMindAI = {
     button(parent, '保存连接', perform(async () => { await save(); key.value = '' }))
     button(parent, '检查连接', perform(async () => { await save(); return this.test(win) }))
     button(api, '移除本机密钥', perform(() => this.forgetKey()))
-    const status = el('p', this.status || '尚未检查连接。未配置时不会使用公共额度。', parent, 'pmw-muted')
+    const summary = notice.textContent ? this.status.replace(notice.textContent, '') : this.status
+    const status = el('p', summary || '尚未检查连接。未配置时不会使用公共额度。', parent, 'pmw-muted')
   },
 }

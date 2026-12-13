@@ -26,6 +26,9 @@ try {
       if (!url.endsWith('/models')) return { ok: true, json: async () => ({ choices: [{ message: { content: 'Synthetic answer' } }] }) }
       if (__modelMode === 'error') return { ok: false, status: 503 }
       if (__modelMode === 'pending') return new Promise(resolve => { window.__finishModels = resolve })
+      if (__modelMode === 'google') return { ok: true, json: async () => ({ data: [
+        { id: 'models/gemini-2.5-flash' }, { id: 'models/gemini-2.5-flash-lite' }, { id: 'models/gemini-3.5-flash-lite' }
+      ] }) }
       return { ok: true, json: async () => ({ data: __modelMode === 'empty' ? [] : [{ id: 'synthetic-reader' }, { id: 'synthetic-translator' }] }) }
     }
     window.__render = () => {
@@ -90,5 +93,32 @@ try {
   assert.deepEqual(await page.getByLabel('连接方式').locator('option').evaluateAll(nodes => nodes.map(n => n.value)), ['none', 'api'])
   await page.getByLabel('连接方式').selectOption('none')
   await page.getByText('连接方式已更改，请保存并检查连接。', { exact: true }).waitFor()
+  await page.getByLabel('连接方式').selectOption('api')
+  const base = page.getByLabel('API 基础地址', { exact: false })
+  await base.fill('https://generativelanguage.googleapis.com/v1beta/openai/')
+  await page.getByLabel('个人 API 密钥', { exact: false }).fill('synthetic-key')
+  await page.evaluate(() => { __modelMode = 'google' })
+  await page.getByRole('button', { name: '获取可用模型' }).click()
+  const reader = page.getByLabel('从列表选择精读模型')
+  const translator = page.getByLabel('从列表选择翻译模型')
+  for (const select of [reader, translator]) {
+    assert.match(await select.locator('option[value="models/gemini-2.5-flash"]').textContent(), /新用户/)
+    assert.match(await select.locator('option[value="models/gemini-2.5-flash-lite"]').textContent(), /使用记录/)
+    assert.equal(await select.locator('option[value="models/gemini-3.5-flash-lite"]').textContent(), 'models/gemini-3.5-flash-lite')
+  }
+  await reader.selectOption('models/gemini-3.5-flash-lite')
+  await translator.selectOption('models/gemini-2.5-flash')
+  const notice = page.getByRole('status')
+  await notice.filter({ hasText: /翻译.*新用户.*gemini-3\.5-flash-lite/ }).waitFor()
+  await page.screenshot({ path: join(artifacts, 'gemini-access.png'), fullPage: true })
+  await page.getByLabel('翻译模型（留空使用精读模型）').fill('')
+  await notice.waitFor({ state: 'hidden' })
+  await page.getByLabel('精读模型', { exact: true }).fill('gemini-2.5-flash')
+  await notice.filter({ hasText: /精读.*翻译.*新用户/ }).waitFor()
+  assert.equal(await reader.inputValue(), 'models/gemini-2.5-flash')
+  await base.fill('https://proxy.example/v1')
+  await notice.waitFor({ state: 'hidden' })
+  await page.getByRole('button', { name: '获取可用模型' }).click()
+  assert.equal(await reader.locator('option[value="models/gemini-2.5-flash"]').textContent(), 'models/gemini-2.5-flash')
   console.log('Personal AI settings browser checks passed. Synthetic data; no provider call. Screenshots: ' + artifacts)
 } finally { await browser.close() }

@@ -80,6 +80,8 @@ Open **Settings** in the LitFinch reading pane, or go to **Zotero → Settings �
 | **Personal API** (OpenAI-compatible) | Any OpenAI-compatible API endpoint or proxy key | Stored in Zotero's local Login Manager (never written to plain prefs) | Enter your HTTPS Base URL (including `/v1`) and API key, click **Fetch Available Models**, and optionally pick separate models for reading and translation |
 | **Local Model** (Ollama, LM Studio, etc.) | Offline or private local setups | Runs completely on your machine | Enter an HTTP loopback URL (`localhost`, `127.0.0.1`, or `[::1]`); remote endpoints strictly require HTTPS |
 
+**Gemini (source build)** — On Google's official OpenAI-compatible endpoint, both model pickers flag known restrictions for new users. The connection check only fetches the list. Unmarked entries may still require access. If Google rejects `gemini-2.5-flash` for new users, try `gemini-3.5-flash-lite` and save the affected setting. Translation uses the reading model when its own field is blank.
+
 ---
 
 ## What changed in 0.10.3

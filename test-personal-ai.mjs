@@ -282,3 +282,67 @@ test('SSE accepts stop or DONE but rejects incomplete replies and provider error
   f.win.fetch = async () => ({ ok: true, json: async () => ({ choices: [{ finish_reason: 'length', message: { content: 'cut' } }] }) })
   await assert.rejects(f.ai.request(f.win, '/api/chat', {}), /未完成回答/)
 })
+
+const googleBase = 'https://generativelanguage.googleapis.com/v1beta/openai'
+test('Gemini list matching tolerates models/ only for Google and flags known access limits without generation', async () => {
+  const f = fixture(), calls = []
+  const config = { mode: 'api', base: googleBase + '/', model: 'gemini-4-hydrogen', translationModel: 'models/gemini-2.5-flash' }
+  f.win.fetch = async url => {
+    calls.push(url)
+    return { ok: true, json: async () => ({ data: [{ id: 'models/gemini-4-hydrogen' }, { id: 'gemini-2.5-flash' }] }) }
+  }
+  await f.ai.save(config, 'synthetic-key')
+  const result = await f.ai.test(f.win)
+  assert.match(result, /翻译.*新用户/)
+  assert.doesNotMatch(result, /未找到/)
+  assert.deepEqual(calls, [googleBase + '/models'])
+  await f.ai.save({ ...config, base: 'https://generativelanguage.googleapis.com.example/v1beta/openai' }, 'other-key')
+  assert.match(await f.ai.test(f.win), /未找到精读、翻译模型/)
+})
+
+test('Gemini new-user 404 names the affected setting and never repeats or exposes the request', async () => {
+  for (const translate of [true, false]) {
+    const f = fixture(), calls = []
+    const model = translate ? 'gemini-2.5-flash' : 'gemini-future'
+    await f.ai.save({ mode: 'api', base: googleBase, model: translate ? 'reader' : model, translationModel: translate ? model : '' }, 'secret')
+    const error = { code: 404, status: 'NOT_FOUND', message: 'This model models/' + model + ' is no longer available to new users. private secret' }
+    f.win.fetch = async (url, options) => {
+      if (url.endsWith('/models')) return { ok: true, json: async () => ({ data: [{ id: model }, { id: 'reader' }] }) }
+      calls.push(JSON.parse(options.body).model)
+      return { ok: false, status: 404, text: async () => JSON.stringify(translate ? [{ error }] : { error }) }
+    }
+    const failure = await f.ai.request(f.win, translate ? '/api/translate' : '/api/chat', {}, undefined, translate ? undefined : () => {}).catch(e => e)
+    assert.match(failure.message, translate ? /翻译.*新用户.*gemini-3\.5-flash-lite/ : /精读.*新用户/)
+    assert.doesNotMatch(failure.message, /secret|private/)
+    assert.deepEqual(calls, [model])
+    assert.match(await f.ai.test(f.win), /不向新用户开放/)
+    await f.ai.save(f.ai.config(), 'replacement-key')
+    assert.doesNotMatch(await f.ai.test(f.win), /不向新用户开放/)
+  }
+})
+
+test('generic 404 and non-Google endpoints do not inherit Gemini access errors', async () => {
+  for (const base of [googleBase, 'https://example.org/v1']) {
+    const f = fixture()
+    await f.ai.save({ mode: 'api', base, model: 'gemini-2.5-flash' }, 'synthetic-key')
+    f.win.fetch = async () => ({ ok: false, status: 404, text: async () => JSON.stringify({ error: {
+      message: base === googleBase ? 'model not found' : 'This model is no longer available to new users.'
+    } }) })
+    await assert.rejects(f.ai.request(f.win, '/api/chat', {}), e => /404/.test(e.message) && !/新用户/.test(e.message))
+  }
+})
+
+test('a shared translation model points to the reading setting and a successful call clears the session warning', async () => {
+  const f = fixture(), original = f.win.fetch
+  await f.ai.save({ mode: 'api', base: googleBase, model: 'models/gemini-future' }, 'test')
+  const list = async () => ({ ok: true, json: async () => ({ data: [{ id: 'gemini-future' }] }) })
+  f.win.fetch = async () => ({ ok: false, status: 404, text: async () => '{"error":{"message":"Model is not available to new users."}}' })
+  await assert.rejects(f.ai.request(f.win, '/api/translate', { text: 'Test' }), /翻译沿用的精读模型.*新用户/)
+  f.win.fetch = list
+  assert.match(await f.ai.test(f.win), /精读和翻译.*不向新用户开放/)
+  f.win.fetch = original
+  await f.ai.request(f.win, '/api/translate', { text: 'Test' })
+  assert.equal(JSON.parse(f.requests[0].body).model, 'models/gemini-future')
+  f.win.fetch = list
+  assert.doesNotMatch(await f.ai.test(f.win), /新用户/)
+})
