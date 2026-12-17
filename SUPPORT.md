@@ -1,8 +1,8 @@
 # Support
 
-## 新版试用常见问题
+## 常见问题
 
-0.10.4 的 Gemini 提示已通过脱敏错误样例与浏览器设置页回归。0.10.3 已在 macOS 的 Zotero 10.0.6 隔离文库验证本地阅读入口、卡片保存、子笔记署名、单篇备份恢复及重启保留。断流重试使用本机模拟服务，未测试真实付费模型。Windows 与 Linux 尚未原生验收。安装与连接见 [README](README.md#安装) / [English README](README.en.md#installation)。
+0.10.5 的自测、设置与单篇翻译已在 macOS 的 Zotero 10 试用。0.10.4 的 Gemini 提示已通过脱敏错误样例与浏览器设置页回归。0.10.3 已在 macOS 的 Zotero 10.0.6 隔离文库验证本地阅读入口、卡片保存、子笔记署名、单篇备份恢复及重启保留。断流重试使用本机模拟服务，未测试真实付费模型。Windows 与 Linux 尚未原生验收。安装与连接见 [README](README.md#安装) / [English README](README.en.md#installation)。
 
 | 问题 | 处理方式 |
 |---|---|

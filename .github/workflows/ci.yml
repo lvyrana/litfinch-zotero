@@ -22,6 +22,10 @@ jobs:
       - name: Run connector tests
         run: node --test test-*.mjs
 
+      - name: Verify local MCP round trip with synthetic readings
+        working-directory: mcp
+        run: npm ci --ignore-scripts && npm test
+
       - name: Install pinned browser test dependency
         run: npm ci --ignore-scripts
 

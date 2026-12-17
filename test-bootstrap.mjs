@@ -91,3 +91,156 @@ test('opens Zotero imports explicitly as saved library papers', () => {
     `https://selfhost.example.test/paper/42?library=1&uid=${validUid}`,
   )
 })
+
+function releaseFixture(version = '0.10.5pre5') {
+  const installed = { id: PaperMind.pluginID, version }
+  const updates = { addons: { [installed.id]: { updates: [] } } }
+  const received = []
+  const clients = {
+    getAddonByID: async id => id === installed.id ? installed : null,
+    getInstallForURL: async (url, { hash }) => {
+      received.push({ url, hash })
+      const item = {
+        addon: clients.download,
+        addListener(listener) { item.listener = listener },
+        cancel() { clients.cancelled = true },
+        async install() {
+          if (!item.listener.onDownloadEnded(item)) throw new Error('cancelled')
+          Object.assign(installed, item.addon)
+        },
+      }
+      return item
+    },
+  }
+  const ctx = vm.createContext({
+    Services: { vc: { compare: (a, b) => a.localeCompare(b.replace('*', '999'), 'en', {numeric:true}) } },
+    ChromeUtils: { importESModule: () => ({ AddonManager: clients }) },
+    Zotero: { version: '10.0.10' },
+  })
+  vm.runInContext(fs.readFileSync(new URL('./bootstrap.js', import.meta.url), 'utf8'), ctx)
+  const plugin = ctx.PaperMind
+  plugin.version = version
+  const release = next => {
+    clients.download = { id: installed.id, version: next, isCompatible: true }
+    const entry = { version: next, update_hash: 'sha256:' + 'a'.repeat(64),
+      update_link: plugin.repository + '/releases/download/v' + next + '/papermind-connector.xpi',
+      applications: { zotero: { strict_min_version: '6.999', strict_max_version: '10.*' } } }
+    updates.addons[installed.id].updates = [entry]
+    return entry
+  }
+  return { installed, clients, received, release, updates, plugin, ctx }
+}
+
+test('automatic updates respect Zotero settings and only change this plugin on explicit action', async () => {
+  const f = releaseFixture()
+  Object.assign(f.clients, {
+    updateEnabled: true, autoUpdateDefault: true, PERM_CAN_UPGRADE: 8, AUTOUPDATE_ENABLE: 2, AUTOUPDATE_DISABLE: 0,
+    shouldAutoUpdate: addon => addon.applyBackgroundUpdates === 1
+      ? f.clients.autoUpdateDefault : addon.applyBackgroundUpdates === 2,
+  })
+  f.installed.permissions = 8
+  f.installed.applyBackgroundUpdates = 1
+  assert.equal((await f.plugin.autoUpdates()).enabled, true)
+  assert.equal(f.installed.applyBackgroundUpdates, 1)
+  assert.equal((await f.plugin.autoUpdates(false)).enabled, false)
+  assert.equal(f.installed.applyBackgroundUpdates, 0)
+  assert.equal(f.clients.autoUpdateDefault, true)
+  assert.equal((await f.plugin.autoUpdates(true)).enabled, true)
+  assert.equal(f.installed.applyBackgroundUpdates, 2)
+  f.clients.updateEnabled = false
+  assert.deepEqual({ ...await f.plugin.autoUpdates(false) }, { enabled: false, locked: true })
+  assert.equal(f.installed.applyBackgroundUpdates, 2)
+  assert.equal(f.clients.updateEnabled, false)
+  f.clients.updateEnabled = true
+  f.installed.permissions = 0
+  assert.equal((await f.plugin.autoUpdates(false)).locked, true)
+  assert.equal(f.installed.applyBackgroundUpdates, 2)
+  f.installed.version = '2.0.0'
+  await assert.rejects(f.plugin.autoUpdates(true), /无法读取/)
+  assert.equal(f.received.length, 0)
+})
+
+test('settings share an in-flight update check, cache success and allow an immediate manual retry', async () => {
+  const { plugin } = releaseFixture()
+  let n = 0
+  plugin.checkRelease = async () => ({ n: ++n })
+  const [a, b] = await Promise.all([plugin.latestRelease(), plugin.latestRelease()])
+  assert.equal(a, b)
+  assert.equal((await plugin.latestRelease()).n, 1)
+  assert.equal((await plugin.latestRelease(null, true)).n, 2)
+  plugin.lastCheck.expires = Date.now() - 1
+  assert.equal((await plugin.latestRelease()).n, 3)
+  plugin.checkRelease = async () => { throw new Error('offline') }
+  await assert.rejects(plugin.latestRelease(null, true), /offline/)
+  assert.equal(plugin.lastCheck, null)
+  assert.equal(plugin.checking, null)
+})
+
+test('manual check uses the published manifest without credentials and does not downgrade a pilot', async () => {
+  const f = releaseFixture()
+  f.release('0.10.4')
+  const offer = await f.plugin.checkRelease({ AbortController, setTimeout, clearTimeout, fetch: async (url, options) => {
+    const manifest = JSON.parse(fs.readFileSync(new URL('./manifest.json', import.meta.url)))
+    assert.equal(url, manifest.applications.zotero.update_url)
+    assert.equal(options.credentials, 'omit')
+    assert.equal(options.referrerPolicy, 'no-referrer')
+    return { ok: true, json: async () => f.updates }
+  } })
+  assert.equal(offer.available, false)
+  assert.ok(offer.order < 0)
+  await assert.rejects(f.plugin.installRelease(offer))
+  assert.deepEqual(f.received, [])
+  f.plugin.version = '0.10.4'
+  assert.equal(f.plugin.releaseInfo(f.updates).order, 0)
+  const entry = f.release('0.11.0')
+  entry.applications.zotero.strict_max_version = '9.*'
+  assert.equal(f.plugin.releaseInfo(f.updates).available, false)
+  entry.applications.zotero.strict_min_version = '11.0'
+  entry.applications.zotero.strict_max_version = '12.*'
+  assert.equal(f.plugin.releaseInfo(f.updates).available, false)
+  for (const patch of [{ update_hash: '' }, { update_link: 'https://unrelated.example/addon.xpi' }, { version: '11.0.0pre2' }]) {
+    Object.assign(f.release('0.11.0'), patch)
+    assert.throws(() => f.plugin.releaseInfo(f.updates))
+  }
+})
+
+test('explicit update binds the requested release and SHA-256 to the native install', async () => {
+  const f = releaseFixture()
+  const entry = f.release('0.11.0')
+  const offer = f.plugin.releaseInfo(f.updates)
+  assert.equal(offer.available, true)
+  assert.deepEqual(f.received, [])
+  await f.plugin.installRelease(offer)
+  assert.deepEqual(f.received, [{ url: entry.update_link, hash: entry.update_hash }])
+  assert.equal(f.installed.version, '0.11.0')
+  await assert.rejects(f.plugin.installRelease(offer))
+  assert.equal(f.received.length, 1)
+})
+
+test('unexpected download identity, version or compatibility cancels before installation', async () => {
+  for (const patch of [{ id: 'other' }, { version: '0.10.4' }, { isCompatible: false }]) {
+    const f = releaseFixture()
+    f.release('0.11.0')
+    Object.assign(f.clients.download, patch)
+    await assert.rejects(f.plugin.installRelease(f.plugin.releaseInfo(f.updates)))
+    assert.equal(f.clients.cancelled, true)
+    assert.equal(f.installed.version, '0.10.5pre5')
+  }
+})
+
+test('when startup precedes the first main window, initialize the reader once on window load', async () => {
+  const f = releaseFixture()
+  const host = f.ctx.Zotero
+  host.getMainWindow = () => null
+  host.getMainWindows = () => []
+  f.plugin.migrateLegacyConfig = () => {}
+  const calls = []
+  f.ctx.startReader = async (root, win) => calls.push([root, win])
+  f.plugin.addToWindow = () => {}
+  await f.ctx.startup({ rootURI: 'resource://test/', version: '0.10.5pre5' })
+  assert.equal(calls.length, 0)
+  const first = {}
+  await f.ctx.onMainWindowLoad({ window: first })
+  await f.ctx.onMainWindowLoad({ window: {} })
+  assert.deepEqual(calls, [['resource://test/', first]])
+})

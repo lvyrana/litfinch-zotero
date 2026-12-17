@@ -346,3 +346,29 @@ test('a shared translation model points to the reading setting and a successful 
   f.win.fetch = list
   assert.doesNotMatch(await f.ai.test(f.win), /新用户/)
 })
+
+test('item translations use the translation model, preserve long abstracts and exclude all other fields', async () => {
+  const f = fixture()
+  await f.ai.save({ mode: 'api', base: 'https://provider.example/v1', model: 'reader', translationModel: 'translator' }, 'synthetic-personal-key')
+  const text = 'A long abstract. '.repeat(250) + 'End of the study.'
+  await f.ai.request(f.win, '/api/translate', { itemField: 'abstractNote', text, paper_title: 'PRIVATE' })
+  const sent = JSON.parse(f.requests[0].body)
+  assert.equal(sent.model, 'translator')
+  assert.equal(sent.messages[1].content, text)
+  assert.match(sent.messages[0].content, /论文摘要/)
+  assert.doesNotMatch(f.requests[0].body, /PRIVATE/)
+  assert.equal(f.ai.messages('/api/translate', { text })[1].content.length, 3000)
+})
+
+test('Socratic tutoring is confined to self-test requests and preserves full reader answers', () => {
+  const {ai} = fixture()
+  const material = {paper_pages:'Study data',history:[{role:'assistant',content:'问题？'}]}
+  const reply = '我的回答：' + '文'.repeat(1800)
+  const messages = ai.messages('/api/chat',{...material,mode:'tutor',message:reply})
+  assert.match(messages[0].content,/每轮最多问一个/)
+  assert.match(messages[0].content,/立即讲清/)
+  assert.match(messages[1].content,/Study data/)
+  assert.equal(messages.at(-1).content,reply)
+  assert.equal(ai.messages('/api/chat',material)[0].content,ai.system)
+  assert.notEqual(ai.messages('/api/translate',{mode:'tutor',text:'sample'})[0].content,ai.tutorSystem)
+})

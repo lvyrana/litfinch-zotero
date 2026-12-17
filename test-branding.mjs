@@ -31,12 +31,14 @@ test('existing device settings and Login Manager realm survive the display renam
 
 test('reader, translation, menus and account surfaces share the accepted brand', () => {
   const sidebar = source('./sidebar.js'), workspace = source('./workspace.js')
-  assert.match(sidebar, /launch\.textContent = '研雀'/)
+  assert.match(sidebar, /sprout\.src = this\.rootURI \+ 'icon\.svg'/)
+  assert.match(sidebar, /launch\.setAttribute\('aria-label', '研雀阅读台'\)/)
+  assert.doesNotMatch(sidebar, /launch\.textContent = '研雀'/)
   assert.match(sidebar, /'研雀原文下方翻译'/)
   assert.match(sidebar, /<h2>研雀 · /)
   assert.match(workspace, /'研雀 · 阅读台'/)
   assert.match(workspace, /'研雀账号'/)
-  assert.match(source('./bootstrap.js'), /'用研雀精读'/)
+  assert.match(source('./bootstrap.js'), /menu.setAttribute\('label', '研雀'\)/)
   assert.match(source('./account.js'), /'研雀连接恢复'/)
   assert.match(source('./locale/zh-CN/papermind.ftl'), /\.label = 研雀精读/)
   assert.match(source('./locale/en-US/papermind.ftl'), /\.label = LitFinch/)

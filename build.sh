@@ -13,6 +13,7 @@ node --check "$PLUGIN_DIR/bootstrap.js"
 node --check "$PLUGIN_DIR/sidebar.js"
 node --check "$PLUGIN_DIR/reader-context.js"
 node --check "$PLUGIN_DIR/workspace.js"
+node --check "$PLUGIN_DIR/memory.js"
 node --check "$PLUGIN_DIR/account.js"
 node --check "$PLUGIN_DIR/ai.js"
 node --check "$PLUGIN_DIR/prefs.js"
@@ -20,7 +21,7 @@ python3 -m json.tool "$PLUGIN_DIR/manifest.json" >/dev/null
 
 (
     cd "$PLUGIN_DIR"
-    zip -X -q "$TMP_XPI" manifest.json bootstrap.js sidebar.js reader-context.js workspace.js account.js ai.js prefs.js prefs.xhtml icon.svg LICENSE THIRD_PARTY_NOTICES.md
+    zip -X -q "$TMP_XPI" manifest.json bootstrap.js sidebar.js reader-context.js workspace.js memory.js account.js ai.js prefs.js prefs.xhtml icon.svg LICENSE THIRD_PARTY_NOTICES.md
     zip -X -q -r "$TMP_XPI" locale -i '*.ftl'
 )
 

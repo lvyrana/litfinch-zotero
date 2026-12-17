@@ -3,20 +3,103 @@
  * Copyright (C) 2026 lvyrana
  * SPDX-License-Identifier: AGPL-3.0-only
  *
- * 在文献右键菜单加一项「用 PaperMind 精读」：
- *   1. 读取选中条目的元数据 + 最佳 PDF 附件
- *   2. POST 到 PaperMind（/api/library/save + /api/library/{id}/pdf）
- *   3. 用默认浏览器打开 PaperMind 阅读页（带 ?uid= 自动认领设备身份）
- *
- * 首次使用会弹窗要求粘贴 PaperMind 设置页复制的专属链接。
- * Tools 菜单里有「PaperMind 连接设置…」可随时修改。
- *
- * 兼容 Zotero 7 – 9（bootstrap 插件架构，参考官方 make-it-red 示例）。
+ * 单篇文献右键菜单。题名和摘要翻译仅使用研雀的个人翻译模型。
+ * 自建服务入口仍由单独的首选项控制。
  */
 
 /* global Zotero, Services, Components */
 
 var PaperMind = {
+  repository: 'https://github.com/lvyrana/litfinch-zotero',
+  pluginID: 'papermind-connector@papermind.local',
+
+  // The release workflow publishes one stable XPI. Never use the feed as an
+  // arbitrary install URL, or treat a newer local build as an available update.
+  releaseInfo(data) {
+    const entries = data?.addons?.[this.pluginID]?.updates
+    const entry = Array.isArray(entries) && entries.length === 1 && entries[0]
+    const version = entry?.version, app = entry?.applications?.zotero
+    if (!this.version || typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)
+        || entry.update_link !== this.repository + '/releases/download/v' + version + '/papermind-connector.xpi'
+        || typeof entry.update_hash !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(entry.update_hash)
+        || !/^\d+(?:\.\d+)*$/.test(app?.strict_min_version)
+        || !/^\d+(?:\.\d+)*(?:\.\*)?$/.test(app?.strict_max_version)) throw new Error('更新清单无效')
+    const compatible = Services.vc.compare(Zotero.version, app.strict_min_version) >= 0
+      && Services.vc.compare(Zotero.version, app.strict_max_version) <= 0
+    const order = Services.vc.compare(version, this.version)
+    return { version, compatible, order, available: compatible && order > 0, data }
+  },
+
+  async checkRelease(win) {
+    const controller = new win.AbortController()
+    const timeout = win.setTimeout(() => controller.abort(), 15000)
+    try {
+      const response = await win.fetch(this.repository + '/releases/latest/download/updates.json', {
+        signal: controller.signal, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
+      })
+      if (!response.ok) throw new Error('无法获取更新清单')
+      return this.releaseInfo(await response.json())
+    } finally { win.clearTimeout(timeout) }
+  },
+
+  addonManager() {
+    try { return ChromeUtils.importESModule('resource://gre/modules/AddonManager.sys.mjs').AddonManager }
+    catch { return ChromeUtils.import('resource://gre/modules/AddonManager.jsm').AddonManager }
+  },
+
+  // Use Zotero's own background updater. Never change the policy of other add-ons.
+  async autoUpdates(enabled) {
+    const manager = this.addonManager()
+    const addon = await manager.getAddonByID(this.pluginID)
+    if (!addon || addon.version !== this.version) throw new Error('无法读取插件更新设置')
+    if (!manager.updateEnabled || !(addon.permissions & manager.PERM_CAN_UPGRADE)) {
+      return { enabled: false, locked: true }
+    }
+    if (typeof enabled === 'boolean') {
+      addon.applyBackgroundUpdates = enabled ? manager.AUTOUPDATE_ENABLE : manager.AUTOUPDATE_DISABLE
+    }
+    return { enabled: manager.shouldAutoUpdate(addon), locked: false }
+  },
+
+  // Render cycles and multiple settings windows share one in-flight check.
+  async latestRelease(win, manual = false) {
+    if (!manual && this.lastCheck?.expires > Date.now()) return this.lastCheck.release
+    if (!this.checking) {
+      this.checking = this.checkRelease(win).then(release => {
+        this.lastCheck = { release, expires: Date.now() + 6 * 3600000 }
+        return release
+      }).catch(error => {
+        this.lastCheck = null
+        throw error
+      }).finally(() => { this.checking = null })
+    }
+    return this.checking
+  },
+
+  async installRelease(offer) {
+    const { available, version, data } = this.releaseInfo(offer.data)
+    if (!available || version !== offer.version || this.installing) throw new Error('请重新检查更新')
+    const AddonManager = this.addonManager()
+    this.installing = true
+    try {
+      const current = await AddonManager.getAddonByID(this.pluginID)
+      if (current?.version !== this.version) throw new Error('本机版本已更改')
+      const entry = data.addons[this.pluginID].updates[0]
+      const install = await AddonManager.getInstallForURL(entry.update_link, { hash: entry.update_hash })
+      // Gecko verifies the digest. Reject an unexpected identity before applying it.
+      const valid = pkg => pkg?.id === this.pluginID && pkg.version === version && pkg.isCompatible !== false
+      install.addListener({
+        onDownloadEnded(item) {
+          if (valid(item.addon)) return true
+          item.cancel()
+          return false
+        },
+      })
+      await install.install()
+      if (!valid(await AddonManager.getAddonByID(this.pluginID))) throw new Error('未确认安装结果')
+    } finally { this.installing = false }
+  },
+
   MENU_ID: 'papermind-open-menuitem',
   WEB_MENU_ID: 'papermind-web-menuitem',
   // The public site is archive-only, so this entry stays hidden unless turned on.
@@ -316,7 +399,7 @@ var PaperMind = {
     }), '确认 PDF 保存')
   },
 
-  // 「用研雀精读」在 Zotero 内阅读；「导入到自建服务」走原来的保存、上传、打开网页流程。
+  // 「精读」在 Zotero 内阅读；「导入到自建服务」走原来的保存、上传、打开网页流程。
   async openSelected(win, { web = false } = {}) {
     if (!web) {
       this.sidebar?.focusPane(win)
@@ -399,6 +482,83 @@ var PaperMind = {
     }
   },
 
+  itemFields: [
+    { field: 'title', name: '标题', key: 'titleTranslation' },
+    { field: 'abstractNote', name: '摘要', key: 'abstractTranslation' },
+  ],
+
+  selectedPaper(win) {
+    const items = win.ZoteroPane?.getSelectedItems() || []
+    if (items.length !== 1) return null
+    const item = items[0]
+    const paper = item.isAttachment?.() && item.parentItemID ? Zotero.Items.get(item.parentItemID) : item
+    return paper?.isRegularItem?.() && !paper.deleted && !item.deleted ? paper : null
+  },
+
+  // Translate and Style Pro read one "key: value" per line of Zotero Extra.
+  itemTranslation(item, key) {
+    const line = new RegExp('^' + key + '\\s*:', 'i')
+    for (const part of String(item.getField('extra') || '').split(/\r?\n/)) {
+      if (!line.test(part)) continue
+      const text = part.replace(line, '').trim()
+      if (text) return text
+    }
+    return ''
+  },
+
+  async translateItem(win, { field, name, key }) {
+    const alert = message => Services.prompt.alert(win, '研雀 · ' + name + '译文', message)
+    const item = this.selectedPaper(win)
+    if (!item) return alert('请选中一篇文献。')
+    const existing = this.itemTranslation(item, key)
+    if (existing) return alert(existing)
+    if (this.itemTask) return alert('正在翻译，请稍后再试。')
+    const source = () => String(item.getField(field) || '').trim()
+    const original = source()
+    if (!original) return alert('这篇文献没有' + name + '。')
+    if (this.sidebar?.workspace?.mostlyChinese(original)) return alert(name + '已是中文。')
+    const editable = () => !item.deleted && item.isEditable() && Zotero.Libraries.get(item.libraryID)?.editable
+    if (!editable()) return alert('条目只读，无法保存译文。')
+    if (item.libraryID !== Zotero.Libraries.userLibraryID &&
+        !Services.prompt.confirm(win, '研雀', '将' + name + '发送给已配置的翻译模型，并把译文保存至群组文库？')) return
+
+    const controller = new win.AbortController()
+    this.itemTask = { win, controller }
+    const timer = win.setTimeout(() => controller.abort(), 90000)
+    let failure
+    try {
+      const result = await this.ai.request(win, '/api/translate', { itemField: field, text: original }, controller.signal)
+      if (controller.signal.aborted || win.closed) throw new Error('翻译已取消。')
+      // Keep model output inside one field, including for structured abstracts.
+      const text = typeof result.translated === 'string'
+        ? result.translated.replace(/[\s\u0000-\u001f]+/g, ' ').trim() : ''
+      if (!result.ok || !text) throw new Error('未收到有效译文。')
+      if (this.selectedPaper(win) !== item || !editable() || source() !== original) {
+        throw new Error('条目或原文已变化，未保存译文。')
+      }
+      if (this.itemTranslation(item, key)) throw new Error('已有新译文，已保留。')
+      const extra = String(item.getField('extra') || '')
+      const empty = new RegExp('^' + key + '[ \\t]*:[ \\t]*$', 'im')
+      const entry = key + ': ' + text
+      const updated = empty.test(extra) ? extra.replace(empty, () => entry)
+        : extra + (extra && !extra.endsWith('\n') ? '\n' : '') + entry
+      try {
+        item.setField('extra', updated)
+        await item.saveTx()
+      } catch {
+        if (item.getField('extra') === updated) item.setField('extra', extra)
+        throw new Error('译文未能保存，请检查条目的编辑权限。')
+      }
+    } catch (error) {
+      failure = controller.signal.aborted ? '翻译超时，请重试。' : error.message
+    } finally {
+      win.clearTimeout(timer)
+      if (this.itemTask?.controller === controller) this.itemTask = null
+      else failure = null
+    }
+    if (failure && !win.closed) alert(failure)
+  },
+
   addToWindow(win) {
     this.sidebar?.addToWindow(win)
     const doc = win.document
@@ -407,18 +567,36 @@ var PaperMind = {
     // 文献右键菜单
     const itemMenu = doc.getElementById('zotero-itemmenu')
     if (itemMenu) {
-      const mi = doc.createXULElement('menuitem')
-      mi.id = this.MENU_ID
-      mi.setAttribute('label', '用研雀精读')
-      mi.addEventListener('command', () => this.openSelected(win))
-      itemMenu.appendChild(mi)
-      if (Zotero.Prefs.get(this.PREF_WEB_ENTRY, true) === true) {
-        const web = doc.createXULElement('menuitem')
-        web.id = this.WEB_MENU_ID
-        web.setAttribute('label', '导入到自建服务')
-        web.addEventListener('command', () => this.openSelected(win, { web: true }))
-        itemMenu.appendChild(web)
+      const menu = doc.createXULElement('menu')
+      menu.id = this.MENU_ID
+      menu.setAttribute('label', '研雀')
+      const popup = doc.createXULElement('menupopup')
+      const add = (label, action) => {
+        const command = doc.createXULElement('menuitem')
+        command.setAttribute('label', label)
+        command.addEventListener('command', action)
+        popup.appendChild(command)
+        return command
       }
+      const entries = this.itemFields.map(spec => add('翻译' + spec.name, () => this.translateItem(win, spec)))
+      add('精读', () => this.openSelected(win))
+      if (Zotero.Prefs.get(this.PREF_WEB_ENTRY, true) === true) {
+        add('导入到自建服务', () => this.openSelected(win, { web: true })).id = this.WEB_MENU_ID
+      }
+      menu.appendChild(popup)
+      menu.refreshLitFinch = event => {
+        if (event.target !== itemMenu) return
+        const paper = this.selectedPaper(win)
+        menu.hidden = !paper
+        if (!paper) return
+        this.itemFields.forEach(({ field, name, key }, i) => {
+          const value = this.itemTranslation(paper, key)
+          entries[i].setAttribute('label', value ? '查看' + name + '译文' : '翻译' + name)
+          entries[i].disabled = !value && !String(paper.getField(field) || '').trim()
+        })
+      }
+      itemMenu.addEventListener('popupshowing', menu.refreshLitFinch)
+      itemMenu.appendChild(menu)
     }
 
     // Tools 菜单：连接设置
@@ -437,9 +615,15 @@ var PaperMind = {
   },
 
   removeFromWindow(win) {
+    if (this.itemTask?.win === win) {
+      this.itemTask.controller.abort()
+      this.itemTask = null
+    }
     this.sidebar?.removeFromWindow(win)
     const doc = win.document
-    for (const id of [this.MENU_ID, this.WEB_MENU_ID, this.TOOLS_ID]) {
+    const menu = doc.getElementById(this.MENU_ID)
+    if (menu) menu.parentNode?.removeEventListener('popupshowing', menu.refreshLitFinch)
+    for (const id of [this.MENU_ID, this.TOOLS_ID]) {
       const el = doc.getElementById(id)
       if (el) el.remove()
     }
@@ -450,11 +634,19 @@ var PaperMind = {
 
 function install() {}
 
-async function startup({ rootURI }) {
+async function startup({ rootURI, version }) {
   await Zotero.initializationPromise
+  PaperMind.version = version
   PaperMind.migrateLegacyConfig()
+  const win = Zotero.getMainWindow()
+  // On a cold launch the chrome window can arrive after plugin startup.
+  if (!win) { PaperMind.pendingRoot = rootURI; return }
+  await startReader(rootURI, win)
+}
+
+async function startReader(rootURI, win) {
   try {
-    const scope = { Zotero, Services, PaperMind, Components, ChromeUtils, URL: Zotero.getMainWindow().URL }
+    const scope = { Zotero, Services, PaperMind, Components, ChromeUtils, URL: win.URL }
     // Privileged Firefox globals are used only for local reading records.
     if (typeof IOUtils === 'undefined') Components.utils.importGlobalProperties(['IOUtils', 'PathUtils'])
     scope.IOUtils = IOUtils
@@ -464,7 +656,7 @@ async function startup({ rootURI }) {
     Services.scriptloader.loadSubScript(rootURI + 'ai.js', scope)
     PaperMind.ai = scope.PaperMindAI
     if (!PaperMind.isValidUid(Zotero.Prefs.get(PaperMind.PREF_UID, true))) {
-      Zotero.Prefs.set(PaperMind.PREF_UID, Zotero.getMainWindow().crypto.randomUUID(), true)
+      Zotero.Prefs.set(PaperMind.PREF_UID, win.crypto.randomUUID(), true)
       // New local-only identity must not be mistaken for an old configured service on restart.
       Zotero.Prefs.set(PaperMind.PREF_CONFIG_VERSION, PaperMind.CONFIG_VERSION, true)
       Zotero.Prefs.set(PaperMind.PREF_LOCAL_ONLY, true, true)
@@ -476,6 +668,12 @@ async function startup({ rootURI }) {
     scope.PaperMindWorkspace.install(PaperMind.sidebar)
     PaperMind.sidebar.workspace = scope.PaperMindWorkspace
     PaperMind.sidebar.init(rootURI)
+    try {
+      Services.scriptloader.loadSubScript(rootURI + 'memory.js', scope)
+      PaperMind.memory = scope.PaperMindMemory
+      PaperMind.memory.workspace = scope.PaperMindWorkspace
+      await PaperMind.memory.start()
+    } catch (error) { PaperMind.log('local reading search setup failed: ' + error.message) }
     // List the plugin in Zotero's Settings window next to other plugins.
     Zotero.LitFinchPrefs = { render: root => scope.PaperMindWorkspace.renderPreferences(root) }
     try {
@@ -491,7 +689,13 @@ async function startup({ rootURI }) {
   }
 }
 
-function onMainWindowLoad({ window }) {
+async function onMainWindowLoad({ window }) {
+  if (PaperMind.pendingRoot) {
+    const rootURI = PaperMind.pendingRoot
+    delete PaperMind.pendingRoot
+    await startReader(rootURI, window)
+    if (Zotero.getMainWindows().includes(window)) return
+  }
   PaperMind.addToWindow(window)
 }
 
@@ -500,6 +704,8 @@ function onMainWindowUnload({ window }) {
 }
 
 function shutdown() {
+  delete PaperMind.pendingRoot
+  const closing = PaperMind.memory?.shutdown().catch(() => PaperMind.log('local connection file cleanup failed'))
   PaperMind.account?.dispose()
   PaperMind.sidebar?.destroy()
   if (typeof Zotero !== 'undefined') {
@@ -509,6 +715,7 @@ function shutdown() {
       PaperMind.removeFromWindow(win)
     }
   }
+  return closing
 }
 
 function uninstall() {}

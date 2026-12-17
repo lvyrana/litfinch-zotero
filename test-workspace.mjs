@@ -39,6 +39,32 @@ function fixture(files = new Map()) {
 
 const latest = f => f.session.messages.filter(x => x.role === 'assistant' && x.kind === 'read').at(-1)
 
+test('reading notes contain just the selected sections, distinguish reading position and exclude drafts', async () => {
+  const f = fixture()
+  await f.workspace.load(f.session)
+  const w = f.workspace.state(f.session)
+  w.cards = [{ title: 'Observation', content: 'Card text', translation: 'Translation', source: { page: 8, text: 'hidden excerpt' } }]
+  w.quiz = [{ role: 'user', content: 'hidden instruction' }, { role: 'assistant', question: '考考自己', content: 'Quiz question' },
+    { role: 'user', content: '核对我对上一题的回答，具体说明。我的回答：Choice A' }, { role: 'assistant', question: '核对回答', content: 'Explanation' }]
+  w.board = [{ section: '方法', content: 'Board material' }]
+  f.session.draft = 'Unsent draft'
+  f.session.messages = [{ role: 'user', content: 'My question\n所选原文：Hidden quote' },
+    { role:'assistant', content: 'My answer', readingPage: 2 }]
+  const note = (include, format = 'md', pages = true, translations = true) =>
+    f.workspace.readingText(f.session, { format, include, pages, translations })
+  const card = note(['cards'])
+  assert.match(card, /^# Test PDF\n\n## 卡片\n\n### 1. Observation · 第 8 页\n\nCard text\n\n译文\nTranslation/)
+  assert.doesNotMatch(card, /Unsent|hidden|My answer|Board|Quiz/)
+  const text = note(['messages', 'quiz', 'board'], 'txt')
+  assert.match(text, /My question · 提问时停在第 2 页/)
+  assert.match(text, /Quiz question[\s\S]*我的回答：Choice A[\s\S]*Explanation[\s\S]*方法[\s\S]*Board material/)
+  assert.doesNotMatch(text, /#|Unsent|hidden|Hidden quote|核对我|Card text|Translation/)
+  assert.doesNotMatch(note(['cards'], 'md', false, false), /页|译文|Translation/)
+  assert.throws(() => note([]), /请选择/)
+  assert.equal(f.requests.length, 0)
+  assert.equal(f.writes.length, 0)
+})
+
 test('portable reading export excludes credentials and restore keeps the previous revision', async () => {
   const f = fixture(); await f.workspace.load(f.session)
   f.workspace.state(f.session).cards = [{ content: 'Keep this', id: 'card-1', noteID: 999 }]
@@ -59,6 +85,31 @@ test('portable reading export excludes credentials and restore keeps the previou
   await assert.rejects(f.workspace.restore(f.session, packet), /不匹配/)
   packet.paper.key = f.paper.key; packet.record.cards = [{ content: 123 }]
   await assert.rejects(f.workspace.restore(f.session, packet), /无效/)
+})
+
+test('long backup translations and selected text round-trip intact, oversized fields are rejected before writing', async () => {
+  const f = fixture()
+  await f.workspace.load(f.session)
+  const w = f.workspace.state(f.session)
+  const translation = '长'.repeat(10001) + '译文结尾'
+  const text = 'x'.repeat(50001) + '摘录结尾'
+  w.cards = [{ content: 'test', translation, source: { text, attachmentKey: f.attachment.key, page: 1, pageLabel: 'i' } }]
+  const packet = JSON.parse(JSON.stringify(f.workspace.backup(f.session)))
+  await f.workspace.restore(f.session, packet)
+  assert.equal(w.cards[0].translation.length, translation.length)
+  assert.equal(w.cards[0].translation, translation)
+  assert.equal(w.cards[0].source.text.length, text.length)
+  assert.equal(w.cards[0].source.text, text)
+  assert.equal(w.cards[0].source.pageLabel, 'i')
+  const prev = f.writes.length
+  packet.record.cards[0].translation = 'a'.repeat(200001)
+  await assert.rejects(f.workspace.restore(f.session, packet), /过长/)
+  assert.equal(f.writes.length, prev)
+  w.cards = packet.record.cards
+  assert.throws(() => f.workspace.backup(f.session), /过长/)
+  w.cards = Array(27).fill({ content: '文'.repeat(200000) })
+  assert.throws(() => f.workspace.backup(f.session), /15 MB/)
+  assert.equal(f.writes.length, prev)
 })
 
 test('start hint waits for local records and recommends the abstract without network or writes', async () => {
@@ -805,4 +856,119 @@ test('storage errors after complete generation do not create a second interrupte
   assert.equal(f.session.error, 'Failed to persist')
   assert.equal(f.session.messages.at(-1).content, 'Part and remainder')
   assert.equal(f.workspace.state(f.session).interrupted, null)
+})
+
+test('single-paper tutor keeps old questions, uses the last eight turns and isolates unsent chat', async () => {
+  const f = fixture(), {workspace:ws, session:s} = f
+  await ws.load(s)
+  const w = ws.state(s)
+  w.quiz = [{role:'user',content:'旧题'}, {role:'assistant',content:'旧问题？'}]
+  assert.equal(ws.quizActive(w.quiz),false)
+  s.draft = 'private chat draft'
+  s.source = {text:'unrelated selection',attachmentKey:'OTHERPDF',page:3}
+  w.quizDraft = 'unsubmitted answer'
+  for (const action of ['quiz','quizExplain','quizEasier','quizHarder','quiz']) {
+    await ws.run(s, action, f.win)
+    assert.equal(s.error,'')
+    const {payload} = f.requests.at(-1)
+    assert.equal(payload.mode, 'tutor')
+    assert.equal(payload.quote, null)
+    assert.doesNotMatch(JSON.stringify(payload), /旧问题/)
+    assert.doesNotMatch(JSON.stringify(payload), /private chat draft|unrelated selection|unsubmitted answer/)
+  }
+  assert.equal(w.quiz.length,12)
+  assert.equal(ws.quizActive(w.quiz),true)
+  assert.equal(w.quiz[1].content,'旧问题？')
+  assert.equal(f.requests.at(-1).payload.history.length,8)
+  assert.equal(w.quizDraft,'unsubmitted answer')
+  assert.match(f.requests[1].payload.message,/直接讲解/)
+  assert.match(f.requests[2].payload.message,/简单一点/)
+  assert.match(f.requests[3].payload.message,/难一点/)
+  assert.equal(w.quiz.at(-1).quizTopic,'研究方法')
+  assert.equal(s.draft,'private chat draft')
+})
+
+test('partial answers receive a smaller question, repeated difficulty and natural help requests lead to an explanation', () => {
+  const {workspace:ws} = fixture()
+  const rows = [{role:'assistant',quizTopic:'主要发现',quizStep:'新题',content:'哪个结论有证据？'}]
+  const plan = ws.quizPlan(rows,'quizAnswer','只看到了估计值')
+  assert.equal(ws.quizReply('【再想想】\n先看区间，它跨过了什么值？',plan),'先看区间，它跨过了什么值？')
+  assert.equal(plan.quizStep,'再想想')
+  rows.push({role:'assistant',quizTopic:plan.quizTopic,quizStep:plan.quizStep,content:'再看区间'})
+  assert.match(ws.quizPlan(rows,'quizAnswer','可能是零').message,/直接解释/)
+  for (const answer of ['我根本不知道在说什么','这一段还是听不懂','能直接讲讲吗','这个我没搞懂']) {
+    assert.equal(ws.quizPlan(rows,'quizAnswer',answer).quizStep,'讲解')
+  }
+})
+
+test('help, spacing, independent checks, reload and restore preserve only completed tutor progress', async () => {
+  const f = fixture(), {workspace:ws,session:s} = f
+  const w = ws.state(s)
+  const step = async (action, reply, answer='') => {
+    w.quizDraft = answer
+    f.ctx.PaperMind.ai.request = async () => ({ok:true,reply})
+    await ws.run(s,action,f.win)
+    assert.equal(s.error,'')
+  }
+  const first = () => ws.quizMap(w.quiz).topics[0]
+  await step('quiz','这篇论文研究的对象是谁？')
+  await step('quizAnswer','入选者是本研究观察的人群。请看看纳入标准。','我没听懂')
+  assert.equal(first().status,'待复习')
+  await step('quizAnswer','【答对】\n依据正确。','符合纳入条件的人')
+  assert.equal(first().status,'提示后答对')
+  assert.equal(first().independent,0)
+  for (const topic of ['研究方法','主要发现','研究问题']) {
+    await step('quiz',topic+'？')
+    assert.equal(w.quiz.at(-1).quizTopic,topic)
+  }
+  assert.equal(w.quiz.at(-1).quizStep,'复习')
+  await step('quizAnswer','【答对】\n原文支持。','招募的成年人')
+  assert.equal(first().independent,1)
+  await step('quizAnswer','【答对】\n原文支持。','重复回答')
+  assert.equal(first().independent,1)
+  for (let i=0;i<4;i++) await step('quiz','下一题？')
+  assert.equal(w.quiz.at(-1).quizTopic,'研究问题')
+  await step('quizAnswer','【答对】\n可以独立说明。','复习作答')
+  assert.equal(first().status,'复习通过')
+  const text = ws.readingText(s,{format:'md',include:['quiz']})
+  assert.match(text,/我的回答：我没听懂/)
+  assert.match(text,/复习作答/)
+  assert.doesNotMatch(text,/【答对】|核对下面|首行只写/)
+  const next = fixture(f.files)
+  await next.workspace.load(next.session)
+  assert.equal(next.workspace.quizMap(next.workspace.state(next.session).quiz).topics[0].status,'复习通过')
+  const packet = ws.backup(s)
+  const fresh = fixture()
+  await fresh.workspace.load(fresh.session)
+  await fresh.workspace.restore(fresh.session,packet)
+  const restored = fresh.workspace.state(fresh.session)
+  assert.equal(fresh.workspace.quizMap(restored.quiz).topics[0].status,'复习通过')
+  packet.record.quiz[1].quizTopic='not a topic'
+  assert.equal(ws.validateBackup(packet,s).quiz[1].quizTopic,undefined)
+})
+
+test('a partially streamed verdict, missing verdict and interruption never award mastery', async () => {
+  const f = fixture(), {workspace:ws,session:s} = f
+  await ws.run(s,'quiz',f.win)
+  const w = ws.state(s)
+  w.quizDraft = '我的答案'
+  f.ctx.PaperMind.ai.request = async (win, endpoint, payload, signal, delta) => {
+    delta('【答')
+    assert.equal(w.streaming.text,'')
+    delta('【答对】\n半段回答')
+    assert.equal(w.streaming.text,'半段回答')
+    throw new Error('连接中断')
+  }
+  await ws.run(s,'quizAnswer',f.win)
+  assert.equal(s.error,'连接中断')
+  assert.equal(w.quiz.length,2)
+  assert.equal(w.quizDraft,'我的答案')
+  f.ctx.PaperMind.ai.request = async () => ({ok:true,reply:'【答对】'})
+  await ws.run(s,'quizAnswer',f.win)
+  assert.match(s.error,/没有收到自测/)
+  assert.equal(w.quiz.length,2)
+  f.ctx.PaperMind.ai.request = async () => ({ok:true,reply:'无标记也可阅读。'})
+  await ws.run(s,'quizAnswer',f.win)
+  assert.equal(w.quiz.at(-1).content,'无标记也可阅读。')
+  assert.equal(ws.quizMap(w.quiz).topics[0].independent,0)
 })

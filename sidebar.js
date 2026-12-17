@@ -77,12 +77,17 @@ var PaperMindSidebar = {
     const launch = html('button')
     launch.id = 'papermind-toggle'
     launch.type = 'button'
-    launch.textContent = '研雀'
+    const sprout = html('img')
+    sprout.src = this.rootURI + 'icon.svg'
+    sprout.alt = ''
+    sprout.width = sprout.height = 24
+    sprout.draggable = false
+    launch.appendChild(sprout)
     launch.title = '打开研雀 · LitFinch 阅读台'
     launch.setAttribute('aria-label', '研雀阅读台')
     launch.setAttribute('aria-controls', 'papermind-panel')
     launch.setAttribute('aria-expanded', 'false')
-    launch.style.cssText = 'font:600 12px system-ui;padding:5px 10px;margin:0 6px;border:1px solid #78968166;border-radius:7px;background:transparent;color:inherit;cursor:pointer;'
+    launch.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;align-self:center;padding:2px;margin:0 6px;border:0;border-radius:8px;background:transparent;cursor:pointer;'
     toolbar.insertBefore(launch, doc.getElementById('zotero-tb-sync'))
     const panel = html('aside')
     panel.id = 'papermind-panel'
@@ -91,7 +96,7 @@ var PaperMindSidebar = {
     context.parentElement.appendChild(panel)
     const style = html('style')
     style.id = 'papermind-shell-style'
-    style.textContent = '[data-papermind-open] > #zotero-context-pane,[data-papermind-open] > #zotero-context-splitter {display:none!important} [data-papermind-open] > #tabs-deck{min-width:0!important;flex:1 1 0!important} #papermind-toggle[aria-expanded="true"]{background:#365d4b!important;color:white!important}'
+    style.textContent = '[data-papermind-open] > #zotero-context-pane,[data-papermind-open] > #zotero-context-splitter {display:none!important} [data-papermind-open] > #tabs-deck{min-width:0!important;flex:1 1 0!important} #papermind-toggle:hover{background:#1e3a5f26!important} #papermind-toggle[aria-expanded="true"]{box-shadow:0 0 0 2px #e8877a} #papermind-toggle:focus-visible{outline:2px solid #e8877a;outline-offset:2px}'
     doc.documentElement.appendChild(style)
     const view = { panel, launch, open: false }
     this.windows.set(win, view)
@@ -116,6 +121,7 @@ var PaperMindSidebar = {
     if (!view?.open) return
     const session = this.sessionFor(item)
     if (session && this.views.get(view.panel)?.session === session) return
+    if (!session && !this.views.has(view.panel) && view.panel.querySelector('.pmw-settings')) return
     try {
       this.render(view.panel, item, session ? Zotero.Libraries.get(session.paper.libraryID).editable : false)
     } catch (error) {

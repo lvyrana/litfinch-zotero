@@ -2,6 +2,8 @@
 /* global Zotero, PaperMind, PaperMindReaderContext, IOUtils, PathUtils */
 var PaperMindWorkspace = {
   boardSections: ['背景', '方法', '发现', '局限与启发'],
+  quizTopics: ['研究问题', '研究方法', '主要发现', '证据边界'],
+  quizSteps: ['摸底', '新题', '复习', '讲解', '简化', '进阶', '答对', '再想想', '待核对'],
   cardTranslatePref: 'extensions.papermind.cardTranslate',
   contextLimit: 130000,
 
@@ -115,13 +117,17 @@ var PaperMindWorkspace = {
   // Legacy local-only filename prefix from v0.8-v0.10 (hashed locally only; never used for network requests).
   legacyStoragePrefix: 'https://papermindapp.com',
 
-  async hashPath(key) {
+  async recordName(key) {
     const win = Zotero.getMainWindow()
     const digest = await win.crypto.subtle.digest('SHA-256', new win.TextEncoder().encode(key))
     const name = Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2, '0')).join('')
+    return name + '.json'
+  },
+
+  async hashPath(key) {
     const dir = PathUtils.join(Zotero.Profile.dir, 'papermind-reading')
     await IOUtils.makeDirectory(dir, { ignoreExisting: true, permissions: 0o700 })
-    return PathUtils.join(dir, name + '.json')
+    return PathUtils.join(dir, await this.recordName(key))
   },
 
   async path(session) {
@@ -206,13 +212,22 @@ var PaperMindWorkspace = {
     session.status = '已存为卡片，可在「卡片」中查看。'; this.sidebar.refresh(session)
   },
 
+  maxBackupBytes: 15 * 1024 * 1024,
+
   backup(session) {
     const w = this.state(session)
     if (!w.loaded || w.storageError) throw new Error('本地记录尚未成功载入或保存，请先处理保存错误。')
-    return { format: 'litfinch-reading', version: 1, exportedAt: new Date().toISOString(),
+    const packet = { format: 'litfinch-reading', version: 1, exportedAt: new Date().toISOString(),
       paper: { key: session.paper.key, title: session.paper.getField('title') },
       record: { version: 1, cards: w.cards, board: w.board, messages: session.messages, guide: w.guide,
         quiz: w.quiz, draft: session.draft } }
+    // Do not mark a backup as complete if our own restore would reject it.
+    this.validateBackup(packet, session)
+    const { TextEncoder } = Zotero.getMainWindow()
+    if (new TextEncoder().encode(JSON.stringify(packet)).byteLength > this.maxBackupBytes) {
+      throw new Error('本篇备份超过 15 MB，未导出。')
+    }
+    return packet
   },
 
   validateBackup(packet, session) {
@@ -221,16 +236,27 @@ var PaperMindWorkspace = {
     }
     const data = packet.record
     if (!data || data.version !== 1 || typeof data.draft !== 'string' || data.draft.length > 100000) throw new Error('阅读备份内容无效。')
+    const intact = (text, limit) => {
+      if (text.length > limit) throw new Error('备份中的字段过长，操作已取消。')
+      return text
+    }
     const clean = value => {
       if (!value || typeof value.content !== 'string' || value.content.length > 200000) throw new Error('阅读备份中的文字记录无效。')
       const next = { content: value.content }
-      for (const key of ['id', 'title', 'question', 'display', 'coverage', 'origin', 'section', 'created', 'createdAt', 'translation', 'kind']) if (typeof value[key] === 'string') next[key] = value[key].slice(0, 10000)
+      for (const key of ['id', 'title', 'question', 'display', 'coverage', 'origin', 'section', 'created', 'createdAt', 'translation', 'kind']) {
+        if (typeof value[key] === 'string') next[key] = intact(value[key], key === 'translation' ? 200000 : 10000)
+      }
       if (Number.isSafeInteger(value.readingPage) && value.readingPage > 0) next.readingPage = value.readingPage
       if (['user', 'assistant'].includes(value.role)) next.role = value.role
+      if (this.quizTopics.includes(value.quizTopic) && this.quizSteps.includes(value.quizStep)) {
+        next.quizTopic = value.quizTopic
+        next.quizStep = value.quizStep
+      }
       const source = value.source
       if (source && typeof source.text === 'string' && /^[A-Z0-9]{8}$/.test(source.attachmentKey || '')) {
-        next.source = { text: source.text.slice(0, 50000), attachmentKey: source.attachmentKey,
+        next.source = { text: intact(source.text, 200000), attachmentKey: source.attachmentKey,
           libraryID: session.paper.libraryID, page: Number.isInteger(source.page) && source.page > 0 ? source.page : null }
+        if (typeof source.pageLabel === 'string') next.source.pageLabel = intact(source.pageLabel, 10000)
       }
       return next
     }
@@ -253,36 +279,88 @@ var PaperMindWorkspace = {
     if (prior) await IOUtils.copy(prior, path + '.before-restore-' + Date.now() + '.json', { noOverwrite: true })
     await IOUtils.writeJSON(path, data, { tmpPath: path + '.tmp', mode: 'overwrite', permissions: 0o600 })
     Object.assign(w, { cards: data.cards, board: data.board, guide: null, quiz: data.quiz, boardExport: null, storageError: '' })
-    w.interrupted = null; w.coverage = ''
+    w.interrupted = null; w.coverage = ''; w.quizDraft = ''
     session.status = ''; session.error = ''
     session.messages = data.messages; session.draft = data.draft
     this.foldGuide(session, data.guide)
     this.sidebar.refresh(session)
   },
 
-  async transfer(session, win, importing) {
+  readingSections(session) {
+    const w = this.state(session)
+    const pairs = rows => rows.flatMap((m, i) => m.role === 'assistant'
+      ? [{ ...m, prompt: rows[i - 1]?.role === 'user' ? rows[i - 1] : null }] : [])
+    return [
+      ['cards', '卡片', w.cards], ['messages', '带读与问答', pairs(session.messages)],
+      ['quiz', '自测', pairs(w.quiz)], ['board', '汇报素材', w.board],
+    ]
+  },
+
+  readingText(session, options) {
+    const markdown = options.format === 'md'
+    const title = session.paper.getField('title') || session.paper.key
+    const lines = [(markdown ? '# ' : '') + title]
+    for (const [key, label, rows] of this.readingSections(session)) {
+      if (!options.include.includes(key) || !rows.length) continue
+      lines.push('', (markdown ? '## ' : '') + label)
+      rows.forEach((row, index) => {
+        const question = row.prompt?.display || row.prompt?.content?.split('\n所选原文：')[0]
+        const name = key === 'quiz'
+          ? (this.quizAnswerText(row.prompt, row) || (row.quizTopic ? row.quizTopic + ' · ' + row.quizStep : '自测题'))
+          : question || row.title || row.section || row.origin || label
+        const page = row.source?.page || row.readingPage
+        const ref = options.pages && Number.isInteger(page) && page > 0
+          ? (row.source?.page ? ' · 第 ' : ' · 提问时停在第 ') + page + ' 页' : ''
+        lines.push('', (markdown ? '### ' : '') + (index + 1) + '. ' + name + ref, '', row.content)
+        if (key === 'cards' && options.translations && row.translation) lines.push('', '译文', row.translation)
+      })
+    }
+    if (lines.length === 1) throw new Error('请选择有记录的内容。')
+    return lines.join('\n') + '\n'
+  },
+
+  async transfer(session, win, importing, options = null) {
+    const requireCurrent = () => {
+      if (session.paper.deleted || this.sidebar.sessionFor(session.paper) !== session) throw new Error('文献或账号已变更，请重新选择。')
+      if (session.busy || !this.state(session).loaded) throw new Error('请等待当前操作完成。')
+    }
     try {
       await this.load(session)
+      requireCurrent()
       const { FilePicker } = ChromeUtils.importESModule('chrome://zotero/content/modules/filePicker.mjs')
       const picker = new FilePicker()
-      picker.init(win, importing ? '恢复本篇阅读记录' : '导出本篇阅读记录', importing ? picker.modeOpen : picker.modeSave)
-      picker.appendFilter('研雀阅读记录', '*.json'); picker.defaultExtension = 'json'
-      picker.defaultString = `litfinch-${session.paper.key}.json`
-      if (await picker.show() === picker.returnCancel) return
+      const ext = options ? (options.format === 'md' ? 'md' : 'txt') : 'json'
+      const title = importing ? '恢复本篇阅读记录' : options ? '导出阅读笔记' : '导出本篇完整阅读记录'
+      picker.init(win, title, importing ? picker.modeOpen : picker.modeSave)
+      picker.appendFilter(title, '*.' + ext)
+      picker.defaultExtension = ext
+      picker.defaultString = 'litfinch-' + session.paper.key + '.' + ext
+      if (await picker.show() === picker.returnCancel) return ''
+      requireCurrent()
       if (importing) {
-        if ((await IOUtils.stat(picker.file)).size > 15 * 1024 * 1024) throw new Error('备份文件超过 15 MB，未导入。')
+        if ((await IOUtils.stat(picker.file)).size > this.maxBackupBytes) throw new Error('备份文件超过 15 MB，未导入。')
         const packet = await IOUtils.readJSON(picker.file)
         this.validateBackup(packet, session)
-        if (!Services.prompt.confirm(win, '恢复阅读记录', '用所选备份恢复当前论文的阅读记录？当前记录会另存一份本机备份。')) return
+        if (!Services.prompt.confirm(win, '恢复阅读记录', '恢复《' + session.paper.getField('title') + '》的阅读记录？现有记录将另存一份本机备份。')) return ''
+        requireCurrent()
         await this.restore(session, packet)
-        session.status = '已恢复本篇阅读记录，恢复前的副本保留在本机。'
+        session.status = '已恢复本篇阅读记录。'
       } else {
         await this.state(session).writeQueue
-        await IOUtils.writeJSON(picker.file, this.backup(session), { tmpPath: picker.file + '.tmp', mode: 'overwrite', permissions: 0o600 })
-        session.status = '已导出本篇阅读记录；文件不含 API 密钥、登录凭据或 PDF。'
+        requireCurrent()
+        const settings = { tmpPath: picker.file + '.tmp', mode: 'overwrite', permissions: 0o600 }
+        if (options) {
+          await IOUtils.writeUTF8(picker.file, this.readingText(session, options), settings)
+          return '已导出阅读笔记。'
+        } else {
+          await IOUtils.writeJSON(picker.file, this.backup(session), settings)
+          return '已导出完整备份。'
+        }
       }
-    } catch (error) { session.error = error.message }
+      session.error = ''
+    } catch (error) { return error.message }
     this.sidebar.refresh(session)
+    return session.status
   },
 
   async toBoard(session, item, section) {
@@ -313,11 +391,87 @@ var PaperMindWorkspace = {
     await this.persist(session)
   },
 
+  quizAnswerText(input, reply) {
+    if (reply?.question !== '核对回答' || !input) return ''
+    return '我的回答：' + (input.display || input.content.replace(/^核对我对上一题的回答，.*?我的回答：/, ''))
+  },
+
+  // Derive the map from completed turns so old records and restored backups need no migration.
+  quizMap(rows) {
+    const topics = this.quizTopics.map(name => ({ name, last: 0, independent: 0, status: '未练习' }))
+    let turn = 0, independent = false, reviewing = false
+    for (const row of rows) {
+      if (row.role !== 'assistant' || !this.quizSteps.includes(row.quizStep)) continue
+      const topic = topics.find(t => t.name === row.quizTopic)
+      if (!topic) continue
+      if (['摸底', '新题', '复习'].includes(row.quizStep)) {
+        topic.last = ++turn
+        independent = true
+        reviewing = row.quizStep === '复习'
+        if (topic.status === '未练习') topic.status = '练习中'
+        continue
+      }
+      if (row.quizStep === '答对') {
+        if (independent) topic.independent++
+        if (independent || !topic.independent) topic.status = topic.independent >= 2 ? '复习通过' : independent ? '独立答对' : '提示后答对'
+      } else if (['讲解', '简化', '再想想'].includes(row.quizStep)) {
+        topic.independent = 0
+        topic.status = '待复习'
+      }
+      independent = row.quizStep === '进阶' && independent
+    }
+    // Revisit difficult material after two intervening questions, independent answers later.
+    const oldest = [...topics].sort((a, b) => a.last - b.last)
+    const due = oldest.find(t => ['待复习', '提示后答对'].includes(t.status) && turn - t.last >= 2)
+    const next = (!reviewing && due) || oldest.find(t => !t.last) || due || oldest[0]
+    return { topics, next }
+  },
+
+  quizPlan(rows, action, prompt) {
+    const { topics, next } = this.quizMap(rows)
+    const last = rows.at(-1)
+    const topic = action === 'quiz' ? next : topics.find(t => t.name === last?.quizTopic)
+    const name = topic?.name || '上一题'
+    const step = !topics.some(t => t.last) ? '摸底' : next.last ? '复习' : '新题'
+    const needsHelp = action === 'quizAnswer' && /没[听看弄搞]?懂|[听看]不懂|不明白|我.{0,6}(不懂|不会|不知道|卡住)|^(不会|不懂|不知道)|直接(讲|告诉我|说答案)/.test(prompt)
+    const stuck = action === 'quizAnswer' && last?.quizStep === '再想想'
+    const instructions = {
+      quiz: [step, step === '摸底' ? '先用一个不需要掌握术语的具体问题摸底，从本文想弄清什么开始。'
+        : step === '复习' ? '间隔复习。围绕上次的难点换个情境或问法，先让读者独立回想，不提前给提示。'
+          : '换一个知识点。参考之前作答调整难度，先不要给答案。'],
+      quizExplain: ['讲解', '直接讲解上一题，先说答案和原文依据，再用一个更容易的问题帮我理解。'],
+      quizEasier: ['简化', '简单一点。先解释必要术语，再把刚才的问题缩小到一步。'],
+      quizHarder: ['进阶', '难一点。沿用当前知识点，换成一个需要判断或应用的问题。'],
+      quizAnswer: ['待核对', '核对下面的作答。首行只写一个标记：【答对】有原文支持且推理正确；【再想想】部分正确或有误；【讲解】需要直接解释；【待核对】材料不足。换行后写给读者的反馈。\n我的回答：' + prompt],
+    }
+    const [quizStep, task] = needsHelp ? ['讲解', '我卡住了，先直接解释，结合本文举例。\n我的疑问：' + prompt] : instructions[action]
+    const previous = action === 'quiz' && next.last && rows.filter(r => r.quizTopic === name && r.role === 'assistant').slice(-2)
+    const review = previous ? '上次练习（仅作参考）：' + previous.map(r => r.content.slice(0, 250)).join(' / ') + '\n' : ''
+    const level = action === 'quiz' && last ? (last.quizStep === '答对' ? '试着提高一步，考判断。' : '先从具体事实问起。') : ''
+    const hint = stuck ? '刚才已追问过。若这次仍不完整，标记【讲解】并直接解释，不再连续反问。' : ''
+    const message = '本篇自测 · ' + name + '。一次只问一题。\n' + review + level + hint + task
+    return { quizTopic: topic?.name, quizStep, message, display: action === 'quizAnswer' ? prompt : name + ' · ' + quizStep }
+  },
+
+  quizActive(rows) {
+    const last = rows.at(-1)
+    return last?.role === 'assistant' && this.quizTopics.includes(last.quizTopic) && this.quizSteps.includes(last.quizStep)
+  },
+
+  quizReply(text, plan, streaming = false) {
+    const value = text.trimStart()
+    if (streaming && value.startsWith('【') && !value.includes('】') && value.length < 12) return ''
+    const marker = value.match(/^【(答对|再想想|讲解|待核对)】\s*/)
+    if (!streaming && marker && plan.quizStep === '待核对') plan.quizStep = marker[1]
+    return marker ? value.slice(marker[0].length) : value
+  },
+
   async run(session, action, win) {
     if (session.busy) return
     const w = this.state(session)
-    const prompt = (action === 'quizAnswer' ? w.quizDraft : session.draft).trim()
-    const source = !['abstract', 'map', 'page', 'quiz'].includes(action) && session.source ? { ...session.source } : null
+    const quiz = action.startsWith('quiz')
+    const prompt = (quiz ? action === 'quizAnswer' ? w.quizDraft : '' : session.draft).trim()
+    const source = !quiz && !['abstract', 'map', 'page'].includes(action) && session.source ? { ...session.source } : null
     const active = action === 'abstract' ? null : PaperMindReaderContext.active(win, session.paper)
     const activeSnapshot = active ? { ...active } : null
     const controller = new win.AbortController()
@@ -334,7 +488,11 @@ var PaperMindWorkspace = {
       if (!await PaperMind.ai.ensure(win)) return
       if (!current()) return
       if (action === 'chat' && !prompt) throw new Error('先写下想问的问题。')
-      if (action === 'quizAnswer' && (!prompt || !w.quiz.length)) throw new Error('先回答当前自测问题。')
+      const continuing = quiz && this.quizActive(w.quiz)
+      if (quiz && action !== 'quiz' && !continuing) throw new Error('请先开始本篇自测。')
+      if (action === 'quizAnswer' && !prompt) throw new Error('先回答当前自测问题。')
+      const plan = quiz ? this.quizPlan(w.quiz, action, prompt) : null
+      const search = quiz ? [plan.quizTopic, continuing ? w.quiz.at(-1).content.slice(-350) : '', prompt].join(' ') : prompt + ' ' + (source?.text || '')
       if (action === 'guide' && !source?.text) throw new Error('请先在 PDF 中划选文字。')
       if ((source?.text.length || 0) > 6000) throw new Error('选段超过 6000 字，请缩小选区。')
       if (source && activeSnapshot && source.attachmentKey !== activeSnapshot.attachment.key) throw new Error('选段属于另一附件，请重新划选。')
@@ -342,7 +500,7 @@ var PaperMindWorkspace = {
       if (action === 'abstract' && !paper.abstract.trim()) throw new Error('条目没有摘要，可使用阅读路线或读当前页。')
       timer = win.setTimeout(() => controller.abort(), 90000)
       const context = action === 'abstract' ? { page: null, currentText: '', pages: '', coverage: '依据条目摘要' }
-        : await PaperMindReaderContext.collect(activeSnapshot, prompt + ' ' + (source?.text || ''), controller.signal, { allowWhole: !w.partialContext })
+        : await PaperMindReaderContext.collect(activeSnapshot, search, controller.signal, { allowWhole: !w.partialContext })
       if (!current()) return
       if (action === 'page' && !context.currentText.trim()) throw new Error('当前页没有可读取的文字层。仍可划选可用文字，或读摘要。')
       if (!paper.abstract && !context.currentText && !context.pages.replace(/^\[读取范围[^\n]*\]\n?/, '').trim() && !source?.text) throw new Error('尚未读到论文文字，请等待 PDF 加载后重试。')
@@ -352,12 +510,10 @@ var PaperMindWorkspace = {
         abstract: '带读这篇论文的摘要。',
         page: `带读当前页（PDF 第 ${context.page} 页）。先说这一页在全文里承担什么任务，再按内容块讲清：作者在这里做了什么、给了哪些具体信息（变量、量表、样本、数字、统计方法），这些信息意味着什么，读者要抓住什么。术语第一次出现时用一句大白话解释，并落回本文的具体用法。只讲这一页的内容，其他页用于帮助理解。不逐句复述原文，不写空泛总结。`,
         guide: '精读选中的这段原文：先说这段的主干意思，再拆开讲其中关键的术语、变量、统计表达或数字在本文中的具体含义，最后说明这段在全文论证中起什么作用、和哪些部分相呼应。区分作者陈述与推断。不逐句复述原文。',
-        quiz: '基于给出的本文原文与阅读卡片，提出一个需要理解而非背诵的问题。一次只问一题，先不要给答案。',
-        quizAnswer: '核对我对上一题的回答，指出哪些有原文支持、哪些需要修正，修正时说明原文具体怎么写的。不要根据原文没有的信息评分。我的回答：' + prompt,
       }
-      const history = action === 'quizAnswer' ? w.quiz : action === 'chat' ? session.messages : []
-      const userMessage = (instructions[action] || prompt).slice(0, 2000)
-      const cards = action.startsWith('quiz') ? w.cards.slice(-6).map(x => x.content).join('\n').slice(0, 2500) : ''
+      const history = continuing ? w.quiz.slice(Math.max(0, w.quiz.findIndex(m => m.quizStep === '摸底') - 1)) : action === 'chat' ? session.messages : []
+      const userMessage = (plan?.message || instructions[action] || prompt).slice(0, 2000)
+      const cards = quiz ? w.cards.slice(-6).map(x => x.content).join('\n').slice(0, 2500) : ''
       const paperFields = { paper_title: paper.title.slice(0, 500), paper_abstract: paper.abstract.slice(0, 5000) }
       const payload = action === 'abstract' ? { ...paperFields, mode: 'abstract' } : { ...paperFields,
         paper_rowid: 0, message: userMessage,
@@ -365,14 +521,15 @@ var PaperMindWorkspace = {
         current_page: context.page, current_page_text: context.currentText,
         paper_pages: (context.pages + (cards ? '\n[个人阅读卡片，可能含推断，需回原文核对]\n' + cards : '')).slice(0, this.contextLimit),
         quote: source ? { text: source.text.slice(0, 4000), page: source.page } : null }
-      const question = ({ map: '阅读路线', abstract: '摘要带读', page: `第 ${context.page} 页带读`, guide: '精读这段', quiz: '考考自己', quizAnswer: '核对回答' })[action] || prompt
+      if (quiz) payload.mode = 'tutor'
+      const question = ({ map: '阅读路线', abstract: '摘要带读', page: `第 ${context.page} 页带读`, guide: '精读这段', quizAnswer: '核对回答' })[action] || plan?.display || prompt
       // Show the answer as it arrives; only the finished answer is saved.
-      const target = action.startsWith('quiz') ? 'quiz' : 'read'
+      const target = quiz ? 'quiz' : 'read'
       w.mode = target; w.streaming = { request, mode: target, question, prompt: action === 'chat' ? prompt : '', text: '' }
       session.status = '正在生成…'; w.coverage = context.coverage; this.sidebar.refresh(session)
       const onDelta = text => {
         if (!current() || w.streaming?.request !== request) return
-        w.streaming.text = text
+        w.streaming.text = quiz ? this.quizReply(text, plan, true) : text
         // Streaming resets the wait limit; only a stalled service times out.
         win.clearTimeout(timer); timer = win.setTimeout(() => controller.abort(), 90000)
         if (!w.streamTimer) w.streamTimer = win.setTimeout(() => { w.streamTimer = null; this.sidebar.refresh(session) }, 100)
@@ -383,7 +540,7 @@ var PaperMindWorkspace = {
         if (error.code !== 'CONTEXT_TOO_LONG' || w.partialContext || action === 'abstract') throw error
         // The model cannot take the whole paper: retry once with selected pages and
         // remember it for this paper, so later questions do not fail first.
-        const smaller = await PaperMindReaderContext.collect(activeSnapshot, prompt + ' ' + (source?.text || ''), controller.signal, { allowWhole: false })
+        const smaller = await PaperMindReaderContext.collect(activeSnapshot, search, controller.signal, { allowWhole: false })
         if (!current()) return
         payload.paper_pages = (smaller.pages + (cards ? '\n[个人阅读卡片，可能含推断，需回原文核对]\n' + cards : '')).slice(0, this.contextLimit)
         w.coverage = smaller.coverage; context.coverage = smaller.coverage
@@ -399,10 +556,13 @@ var PaperMindWorkspace = {
         source: source || pageSource, coverage: context.coverage }
       // A reader's position says nothing about the evidence behind a whole-paper answer.
       if (action === 'chat' && !source && context.page) result.readingPage = context.page
-      if (action.startsWith('quiz')) {
-        if (action === 'quiz') w.quiz = []
-        w.quiz.push({ role: 'user', content: userMessage }, result); w.mode = 'quiz'
-        if (w.quizDraft.trim() === prompt) w.quizDraft = ''
+      if (quiz) {
+        result.content = this.quizReply(result.content, plan)
+        if (!result.content.trim()) throw new Error('没有收到自测内容，请重试。')
+        result.quizTopic = plan.quizTopic
+        result.quizStep = plan.quizStep
+        w.quiz.push({ role: 'user', content: plan.display, display: plan.display }, result); w.mode = 'quiz'
+        if (action === 'quizAnswer' && w.quizDraft.trim() === prompt) w.quizDraft = ''
       } else if (action === 'chat') {
         session.messages.push({ role: 'user', content: prompt + (source ? '\n所选原文：' + source.text : ''), display: prompt }, result)
         if (session.draft.trim() === prompt) session.draft = ''
@@ -428,7 +588,7 @@ var PaperMindWorkspace = {
   renderToggles(parent, el) {
     el('h3', '划词与卡片', parent)
     for (const [label, pref, checked] of [
-      ['划词时显示「翻译」按钮（已用其他翻译插件时可关闭）', this.sidebar.popupTranslatePref, this.sidebar.showPopupTranslate()],
+      ['划词时显示「翻译」按钮', this.sidebar.popupTranslatePref, this.sidebar.showPopupTranslate()],
       ['划词存卡片时自动附中文译文', this.cardTranslatePref, this.autoTranslate()],
     ]) {
       const row = el('label', null, parent, 'pmw-check')
@@ -438,9 +598,282 @@ var PaperMindWorkspace = {
     }
   },
 
+  async renderReadingData(parent, el, button, attached, win) {
+    const selection = el('div', null, parent, 'pmw-paper-select')
+    const body = el('div', null, parent)
+    const status = el('div', null, parent, 'pmw-muted')
+    status.setAttribute('role', 'status')
+    let generation = 0
+    const show = async session => {
+      const request = ++generation
+      body.replaceChildren()
+      status.textContent = ''
+      if (!session) return
+      await this.load(session)
+      if (request !== generation || !parent.isConnected) return
+      const w = this.state(session)
+      if (!w.loaded) { status.textContent = w.storageError || '读取失败'; return }
+      const run = async (importing, options) => {
+        const result = await this.transfer(session, parent.ownerDocument.defaultView, importing, options)
+        if (request !== generation || !parent.isConnected) return
+        if (importing && result) await show(session)
+        status.textContent = result
+      }
+      el('h4', '导出阅读笔记', body)
+      const choices = el('div', null, body, 'pmw-choices')
+      const option = (row, name, checked, count) => {
+        const label = el('label', null, row)
+        const box = el('input', null, label)
+        box.type = 'checkbox'
+        box.checked = checked
+        box.disabled = count === 0
+        el('span', name, label)
+        if (count != null) el('span', String(count), label, 'pmw-count')
+        return box
+      }
+      const sections = this.readingSections(session)
+      const types = sections.map(([key, name, rows]) => [key, option(choices, name, !!rows.length, rows.length)])
+      const selected = () => types.filter(([, box]) => box.checked).map(([key]) => key)
+      const extras = el('div', null, body, 'pmw-extras')
+      const pages = option(extras, '附页码', true)
+      const translations = option(extras, '附卡片译文', true)
+      const tools = el('div', null, body, 'pmw-actions')
+      const format = el('select', null, tools)
+      format.setAttribute('aria-label', '导出格式')
+      el('option', 'Markdown (.md)', format).value = 'md'
+      el('option', '纯文本 (.txt)', format).value = 'txt'
+      const save = button(tools, '导出笔记', () => run(false, {
+        format: format.value, include: selected(), pages: pages.checked, translations: translations.checked,
+      }))
+      save.className = 'pmw-primary'
+      const sync = () => {
+        const keys = selected()
+        save.disabled = !keys.length || session.busy
+        translations.disabled = !keys.includes('cards') || !w.cards.some(row => row.translation)
+        pages.disabled = !sections.some(([key, , rows]) => keys.includes(key) && rows.some(row => row.source?.page || row.readingPage))
+      }
+      choices.addEventListener('change', sync)
+      sync()
+      if (!sections.some(([, , rows]) => rows.length)) status.textContent = '本篇暂无可导出的笔记。'
+      const backup = el('div', null, body, 'pmw-backup')
+      el('h4', '备份与恢复', backup)
+      el('p', '完整备份包含本篇全部阅读记录和未发送的提问草稿。恢复时请选择原条目的 JSON 备份。', backup, 'pmw-muted')
+      const actions = el('div', null, backup, 'pmw-actions')
+      button(actions, '导出本篇完整阅读记录', () => run(false), session.busy || !!w.storageError)
+      button(actions, '恢复本篇阅读记录', () => run(true), session.busy || !!w.storageError)
+    }
+    if (attached) {
+      el('strong', attached.paper.getField('title'), selection)
+      await show(attached)
+    } else {
+      const list = el('select', null, selection)
+      list.setAttribute('aria-label', '选择文献')
+      list.disabled = true
+      const placeholder = el('option', '正在读取文献…', list)
+      placeholder.value = ''
+      try {
+        const memory = PaperMind.memory
+        const identity = memory.identity()
+        const matches = await memory.records(identity)
+        if (!parent.isConnected) return
+        if (identity !== memory.identity()) {
+          placeholder.textContent = '账号已变更，请重新打开设置'
+          return
+        }
+        const current = this.sidebar.resolvePaper(this.sidebar.activeItem(win))
+        const papers = new Map(matches.map(({ paper }) => [paper.key, paper])
+          .sort(([, a], [, b]) => String(a.getField('title')).localeCompare(String(b.getField('title')))))
+        if (current && !current.deleted && current.libraryID === Zotero.Libraries.userLibraryID) {
+          papers.set(current.key, current)
+        }
+        placeholder.textContent = papers.size ? '选择个人库中的文献' : '个人库暂无阅读记录'
+        for (const [key, paper] of papers) el('option', paper.getField('title') || key, list).value = key
+        list.disabled = !papers.size
+        const selectPaper = async () => {
+          const paper = papers.get(list.value)
+          if (identity !== memory.identity() || paper?.deleted) {
+            list.disabled = true
+            await show(null)
+            status.textContent = '文献或账号已变更，请重新打开设置。'
+            return
+          }
+          list.title = paper?.getField('title') || ''
+          await show(paper ? this.sidebar.sessionFor(paper) : null)
+        }
+        list.addEventListener('change', selectPaper)
+        if (current && papers.get(current.key) === current) list.value = current.key
+        else if (papers.size) list.value = papers.keys().next().value
+        await selectPaper()
+      } catch {
+        placeholder.textContent = '文献列表暂不可用'
+        status.textContent = '可在相应论文阅读台的「阅读数据」中导出和恢复。'
+      }
+    }
+  },
+
+  drawSettingsIcon(container, path) {
+    const svg = (tag, parent) => parent.appendChild(parent.ownerDocument.createElementNS('http://www.w3.org/2000/svg', tag))
+    const icon = svg('svg', container)
+    icon.setAttribute('viewBox', '0 0 20 20')
+    icon.setAttribute('aria-hidden', 'true')
+    svg('path', icon).setAttribute('d', path)
+  },
+
+  renderVersion(parent, el, button, win) {
+    const head = el('div', null, parent, 'pmw-brand')
+    const icon = el('img', null, head)
+    icon.src = this.sidebar.rootURI + 'icon.svg'
+    icon.alt = ''
+    el('span', 'LitFinch', head)
+    const version = el('span', PaperMind.version ? 'v' + PaperMind.version : '', head, 'pmw-version')
+    const tools = el('div', null, head, 'pmw-actions')
+    const autoLabel = el('label', null, tools, 'pmw-auto')
+    const auto = el('input', null, autoLabel)
+    auto.type = 'checkbox'
+    auto.disabled = true
+    el('span', '自动更新', autoLabel)
+    const message = el('div', null, parent, 'pmw-update')
+    message.setAttribute('role', 'status')
+    const inspect = async manual => {
+      if (check.disabled || !head.isConnected) return
+      check.disabled = true
+      install.hidden = true
+      offer = null
+      message.textContent = ''
+      flag.textContent = '检查中…'
+      flag.dataset.state = ''
+      flag.title = ''
+      try {
+        const release = await PaperMind.latestRelease(win, manual)
+        if (release.available) {
+          offer = release
+          install.textContent = '更新至 v' + release.version
+          install.hidden = false
+          flag.textContent = ''
+        } else {
+          if (release.order === 0) {
+            flag.dataset.state = 'latest'
+            flag.textContent = ''
+            this.drawSettingsIcon(flag, 'M18 10a8 8 0 1 1-16 0a8 8 0 1 1 16 0M6.7 10l2.2 2.2 4.5-4.5')
+            el('span', '最新', flag)
+          } else flag.textContent = release.order < 0 ? '试用版' : '不兼容'
+          flag.title = '最新稳定版 v' + release.version
+          if (release.order > 0) message.textContent = '稳定版 v' + release.version + ' 与当前 Zotero 版本不兼容。'
+          else if (manual && release.order < 0) message.textContent = '当前版本高于最新稳定版 v' + release.version
+        }
+      } catch {
+        flag.textContent = '检查失败'
+        flag.title = '请检查网络后重试'
+      } finally { check.disabled = false }
+    }
+    let offer
+    const check = button(tools, '', () => inspect(true))
+    check.className = 'pmw-link pmw-recheck'
+    this.drawSettingsIcon(check, 'M17 3v5h-5M17 8a7.2 7.2 0 1 0 0 4')
+    check.title = '检查更新'
+    check.setAttribute('aria-label', check.title)
+    const flag = el('span', null, tools, 'pmw-release')
+    flag.setAttribute('role', 'status')
+    const install = button(tools, '', async () => {
+      if (!offer || install.disabled) return
+      check.disabled = install.disabled = true
+      install.textContent = '更新中…'
+      try {
+        await PaperMind.installRelease(offer)
+        version.textContent = 'v' + offer.version
+        message.textContent = '已更新。重新打开设置即可查看新版本。'
+      } catch { message.textContent = '更新未完成，请重新检查或查看更新日志。' }
+      finally {
+        offer = null
+        install.hidden = true
+        check.disabled = install.disabled = false
+      }
+    })
+    install.hidden = true
+    install.className = 'pmw-primary'
+    button(tools, '更新日志', () => Zotero.launchURL(PaperMind.repository + '/releases')).className = 'pmw-link'
+    const sync = async enabled => {
+      auto.disabled = true
+      try {
+        const policy = await PaperMind.autoUpdates(enabled)
+        auto.checked = policy.enabled
+        auto.disabled = policy.locked
+        autoLabel.title = policy.locked ? 'Zotero 未允许研雀自动更新' : '由 Zotero 自动安装研雀的兼容更新'
+        if (policy.enabled) await inspect(false)
+      } catch {
+        if (typeof enabled === 'boolean') auto.checked = !enabled
+        auto.indeterminate = true
+        autoLabel.title = '无法读取自动更新设置，请在 Zotero 插件管理器中查看'
+      }
+    }
+    auto.addEventListener('change', () => sync(auto.checked))
+    void sync()
+  },
+
+  renderSettings(parent, win, el, button, refresh, state, session) {
+    const settings = el('div', null, parent, 'pmw-settings')
+    el('style', this.settingsStyles, settings)
+    this.renderVersion(settings, el, button, win)
+    const frame = el('div', null, settings, 'pmw-layout')
+    const nav = el('nav', null, frame, 'pmw-sections')
+    nav.setAttribute('aria-label', '研雀设置分区')
+    const pages = el('div', null, frame, 'pmw-pages')
+    const sections = new Map()
+    const select = id => {
+      state.settingsSection = id
+      if (id === 'records' && !options.childElementCount) {
+        void this.renderReadingData(options, el, button, session, win)
+      }
+      for (const [key, { link, panel }] of sections) {
+        panel.hidden = key !== id
+        if (key === id) link.setAttribute('aria-current', 'page')
+        else link.removeAttribute('aria-current')
+      }
+    }
+    const section = (id, label, path) => {
+      const link = button(nav, '', () => select(id))
+      this.drawSettingsIcon(link, path)
+      el('span', label, link)
+      const panel = el('section', null, pages, 'pmw-page pmw-' + id)
+      panel.setAttribute('aria-label', label)
+      sections.set(id, { link, panel })
+      return panel
+    }
+    const model = section('models', '模型连接', 'M2 6h4m4 0h8M2 14h8m4 0h4M6 6a2 2 0 1 0 4 0a2 2 0 1 0 -4 0M10 14a2 2 0 1 0 4 0a2 2 0 1 0 -4 0')
+    PaperMind.ai?.render(win, model, el, button, refresh)
+    this.renderToggles(section('selection', '划词与卡片', 'M4 3h12v14l-6-4-6 4zM8 7h4'), el)
+    if (PaperMind.memory) {
+      const agent = section('personal', 'Personal Agent', 'M8 7l3-3a3.6 3.6 0 0 1 5 5l-3 3M12 13l-3 3a3.6 3.6 0 0 1-5-5l3-3M7 13l6-6')
+      PaperMind.memory.renderSettings(agent, el, button)
+    }
+    const data = section('records', '阅读数据', 'M2 4h6l2 2h8v10H2zM6 10h8')
+    el('h3', '阅读数据', data)
+    const options = el('div', null, data)
+    const info = el('details', null, data)
+    el('summary', '本地存储与 AI 数据范围', info)
+    el('p', '卡片、对话、自测和汇报保存在本机 Zotero 配置目录。保存到 Zotero 笔记的内容遵循 Zotero 的同步设置。', info)
+    el('p', '读摘要仅发送题名和摘要。精读、翻译和问答按需将当前页、选段或论文文字（可能包含全文）直接发送给所选服务。PDF 文件留在本机。', info)
+    if (state.coverage) el('p', state.coverage, info, 'pmw-muted')
+    const about = el('div', null, settings, 'pmw-about')
+    const link = (parent, label, path, title) => {
+      const url = PaperMind.repository + path
+      const control = button(parent, label, () => Zotero.launchURL(url))
+      control.className = 'pmw-link'
+      control.title = title || url
+    }
+    link(about, 'GitHub', '')
+    link(about, '使用文档', '#readme')
+    const feedback = el('div', null, about, 'pmw-feedback')
+    feedback.setAttribute('role', 'group')
+    feedback.setAttribute('aria-label', '帮助改进 LitFinch')
+    link(feedback, '功能建议', '/issues/new?template=feature.yml', '打开 GitHub 公开功能建议表单')
+    link(feedback, '反馈问题', '/issues/new?template=bug.yml', '打开 GitHub 公开问题反馈表单')
+    select(sections.has(state.settingsSection) ? state.settingsSection : 'models')
+  },
+
   // Zotero's own Settings window: the same AI form and switches as the panel.
   renderPreferences(root) {
-    const doc = root.ownerDocument, win = Zotero.getMainWindow()
+    const doc = root.ownerDocument, win = Zotero.getMainWindow(), state = {}
     const el = (tag, text, parent, cls) => {
       const node = doc.createElementNS('http://www.w3.org/1999/xhtml', tag)
       if (text != null) node.textContent = text
@@ -457,9 +890,7 @@ var PaperMindWorkspace = {
       root.replaceChildren()
       const box = el('div', null, root, 'pmw pmw-prefs')
       el('style', this.styles, box)
-      PaperMind.ai?.render(win, box, el, button, draw)
-      this.renderToggles(box, el)
-      el('p', '本篇阅读记录的导出与恢复，在阅读台的「设置」中进行。', box, 'pmw-muted')
+      this.renderSettings(box, win, el, button, draw, state)
     }
     draw()
   },
@@ -492,12 +923,32 @@ var PaperMindWorkspace = {
     const line = el('div', null, head, 'pmw-row')
     el('strong', '研雀 · 阅读台', line)
     const tools = el('div', null, line)
+    if (PaperMind.memory) {
+      const toggle = () => {
+        body.litfinchSearch = body.litfinchSearch ? null : { query: '' }
+        this.render(body, item, editable)
+      }
+      button(tools, body.litfinchSearch ? '返回阅读台' : '查记录', toggle)
+      if (body.litfinchSearch) {
+        button(tools, '关闭', () => sidebar.toggleWindow(win, false))
+        PaperMind.memory.renderSearch(root, head, body.litfinchSearch, el, button)
+        return
+      }
+    }
     // One entry for settings; its label says when AI still needs connecting.
     const connected = !PaperMind.ai || PaperMind.ai.config().mode === 'api'
-    button(tools, connected ? '设置' : '连接 AI', () => { const w = this.state(session); w.mode = w.mode === 'settings' ? 'read' : 'settings'; sidebar.refresh(session) }, !session)
-      .className = connected ? '' : 'pmw-primary'
+    const redraw = () => session ? sidebar.refresh(session) : this.render(body, item, editable)
+    const current = session ? this.state(session) : body
+    button(tools, current.mode === 'settings' ? '返回' : connected ? '设置' : '连接 AI', () => {
+      current.mode = current.mode === 'settings' ? 'read' : 'settings'
+      redraw()
+    }).className = connected ? '' : 'pmw-primary'
     button(tools, '关闭', () => sidebar.toggleWindow(win, false))
-    if (!session) { el('p', '在 Zotero 中打开一篇 PDF，即可开始带读。', root); return }
+    if (!session) {
+      if (current.mode === 'settings') this.renderSettings(el('main', null, root, 'pmw-scroll'), win, el, button, redraw, current)
+      else el('p', '在 Zotero 中打开一篇 PDF，即可开始带读。', root)
+      return
+    }
     const w = this.state(session), active = PaperMindReaderContext.active(win, session.paper)
     el('div', session.paper.getField('title'), head, 'pmw-title')
     el('div', active?.page ? `本地 PDF · 第 ${active.page} / ${active.pdf?.numPages || '?'} 页` : '条目摘要 · 等待打开本地 PDF', head, 'pmw-muted')
@@ -579,8 +1030,9 @@ var PaperMindWorkspace = {
       toBoardMenu(row, result)
       return row
     }
+    const hasExercise = w.mode === 'quiz' && this.quizActive(w.quiz)
     if (w.mode === 'settings') {
-      PaperMind.ai?.render(win, content, el, button, () => sidebar.refresh(session))
+      this.renderSettings(content, win, el, button, redraw, w, session)
       const SHOW_LEGACY_ACCOUNT = false
       if (SHOW_LEGACY_ACCOUNT && PaperMind.account) {
         const account = PaperMind.account.record()?.account
@@ -591,14 +1043,12 @@ var PaperMindWorkspace = {
         else button(content, account ? '重新登录' : '使用 Zotero 账号继续', () => PaperMind.account.start(win))
         if (account) button(content, '退出账号', () => PaperMind.account.logout(win))
       }
-      this.renderToggles(content, el)
-      el('h3', '连接与数据', content)
-      el('p', 'PDF 在本地读取。点击 AI 操作时向个人配置的服务发送题名、摘要、当前页、选段和论文文字（期刊论文通常为全文文字，读摘要时只发题名和摘要）；不上传 PDF 文件本身。', content)
-      el('p', '卡片、对话、自测和汇报保存在本机 Zotero 配置目录。研雀不备份这些记录；导出的文件由使用者自行保存。保存到 Zotero 笔记的内容遵循 Zotero 自身的同步设置。', content)
-      button(content, '导出本篇完整阅读记录', () => this.transfer(session, win, false), busy)
-      button(content, '恢复本篇阅读记录', () => this.transfer(session, win, true), busy)
-      el('p', w.coverage || '尚未发起 AI 操作。', content, 'pmw-muted')
       if (SHOW_LEGACY_ACCOUNT) button(content, '旧版专属链接设置', async () => { await PaperMind.promptSettings(win); sidebar.syncWindow(win) }, session.busy || Boolean(PaperMind.account?.record()) || Boolean(PaperMind.account?.pending))
+      if (session.error || w.storageError) el('p', session.error || w.storageError, content, 'pmw-error')
+      if (session.status) el('p', session.status, content, 'pmw-muted')
+      content.scrollTop = w.shownMode === w.mode ? scrollTop : 0
+      w.shownMode = w.mode
+      return
     } else if (w.mode === 'board') {
       el('h3', '单篇汇报', content)
       for (const section of this.boardSections) {
@@ -617,26 +1067,44 @@ var PaperMindWorkspace = {
       }
       button(content, '保存汇报到 Zotero 笔记', () => this.exportBoard(session, editable), !editable || !w.board.length).className = 'pmw-primary'
     } else if (w.mode === 'quiz') {
-      el('h3', '考考自己', content)
-      if (!w.quiz.length) el('p', '结合本篇原文与卡片，一次讨论一个问题。', content)
-      for (const message of w.quiz) {
-        if (message.role === 'user') continue
-        const box = el('article', null, content, 'pmw-card')
-        resultHead(box, '研雀', null)
+      const { topics } = this.quizMap(w.quiz)
+      const progress = el('details', null, content, 'pmw-quiz-map')
+      progress.open = Boolean(w.showQuizMap)
+      progress.addEventListener('toggle', () => { if (progress.isConnected) w.showQuizMap = progress.open })
+      el('summary', '本篇学习进度', progress)
+      for (const topic of topics) {
+        const row = el('div', null, progress, 'pmw-row')
+        el('span', topic.name, row)
+        el('span', topic.status, row, 'pmw-muted')
+      }
+      el('div', '隔题独立答对两次，标为复习通过。', progress, 'pmw-muted')
+      if (!hasExercise && !live) {
+        el('h3', '这篇论文想解决什么问题？', content)
+        el('p', '先从一道小题开始。卡住时，随时可以让研雀讲解。', content, 'pmw-muted')
+        button(content, '开始自测', () => this.run(session, 'quiz', win), busy).className = 'pmw-primary'
+      }
+      let current = w.quiz.length - 1
+      while (current >= 0 && !['摸底', '新题', '复习'].includes(w.quiz[current].quizStep)) current--
+      let history
+      if (current > 1 || (!hasExercise && w.quiz.length)) {
+        history = el('details', null, content)
+        history.open = Boolean(w.showQuizHistory)
+        history.addEventListener('toggle', () => { if (history.isConnected) w.showQuizHistory = history.open })
+        el('summary', '之前的自测', history)
+      }
+      w.quiz.forEach((message, i) => {
+        if (message.role !== 'assistant') return
+        const parent = history && (!hasExercise || i < current) ? history : content
+        const answer = this.quizAnswerText(w.quiz[i - 1], message)
+        if (answer) el('div', answer, parent, 'pmw-card pmw-ask pmw-text')
+        const box = el('article', null, parent, 'pmw-card')
+        const title = message.quizTopic ? message.quizTopic + ' · ' + message.quizStep : '研雀'
+        resultHead(box, title, null)
         sidebar.renderAnswer(el('div', null, box, 'pmw-text'), message.content)
         actions(box, message)
-      }
+      })
       if (live) streamCard(content)
       else interruptedCard()
-      button(content, w.quiz.length ? '换一道题' : '出一道题', () => this.run(session, 'quiz', win), busy).className = w.quiz.length ? '' : 'pmw-primary'
-      if (w.quiz.length) {
-        const answer = el('textarea', null, content); answer.value = w.quizDraft
-        answer.maxLength = 1800; answer.placeholder = '用自己的话回答，并指出原文依据…'
-        answer.setAttribute('aria-label', '自测回答'); answer.dataset.input = 'quiz'
-        answer.addEventListener('input', () => { w.quizDraft = answer.value })
-        button(content, '核对回答', () => this.run(session, 'quizAnswer', win), busy)
-        button(content, '带入追问', () => { session.draft = `关于自测：${w.quiz.filter(x => x.role === 'assistant').at(-1)?.content || ''}\n我的疑问：`.slice(0, 1500); mode('read') })
-      }
     } else if (w.mode === 'cards') {
       const cardHead = el('div', null, content, 'pmw-row')
       el('h3', `阅读卡片 · ${w.cards.length}`, cardHead)
@@ -684,36 +1152,71 @@ var PaperMindWorkspace = {
       } else interruptedCard()
     }
     const footer = el('footer', null, root)
-    const controls = el('div', null, footer, 'pmw-actions')
-    for (const [label, action] of [['阅读路线', 'map'], ['读摘要', 'abstract'], ['读当前页', 'page']]) {
-      const control = button(controls, label, () => this.run(session, action, win), busy)
-      if (hint?.action === action) control.className = 'pmw-start-action'
+    let input
+    if (w.mode === 'quiz') {
+      if (hasExercise) {
+        const tools = el('div', null, footer, 'pmw-actions')
+        const ask = action => this.run(session, action, win)
+        for (const [label, action] of [['简单一点', 'quizEasier'], ['直接讲解', 'quizExplain'], ['难一点', 'quizHarder']]) {
+          button(tools, label, () => ask(action), busy)
+        }
+        const last = w.quiz.at(-1)
+        button(tools, last.quizStep === '答对' ? '下一题' : '换一道题', () => ask('quiz'), busy)
+        input = el('textarea', null, footer)
+        input.value = w.quizDraft; input.maxLength = 1800
+        input.placeholder = '用自己的话回答，也可以说哪里没听懂…'
+        input.setAttribute('aria-label', '自测回答'); input.dataset.input = 'quiz'
+        input.addEventListener('input', () => { w.quizDraft = input.value })
+        input.addEventListener('keydown', event => {
+          if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); void ask('quizAnswer') }
+        })
+        const send = el('div', null, footer, 'pmw-row')
+        button(send, '带入追问', () => {
+          const appended = [session.draft, '关于自测：' + last.content.slice(0, 1200) + '\n我的疑问：'].filter(Boolean).join('\n')
+          if (appended.length > 1800) {
+            session.error = '阅读区有未发送的长草稿，请先处理后再带入追问。'
+            sidebar.refresh(session)
+            return
+          }
+          session.draft = appended
+          mode('read')
+        }, busy).className = 'pmw-link'
+        if (!session.busy) button(send, '核对回答', () => ask('quizAnswer'), busy).className = 'pmw-primary'
+      }
+      if (session.busy) button(footer, '停止', () => sidebar.cancel(session))
+      else if (!hasExercise && !session.error && !w.storageError) footer.hidden = true
+    } else {
+      const controls = el('div', null, footer, 'pmw-actions')
+      for (const [label, action] of [['阅读路线', 'map'], ['读摘要', 'abstract'], ['读当前页', 'page']]) {
+        const control = button(controls, label, () => this.run(session, action, win), busy)
+        if (hint?.action === action) control.className = 'pmw-start-action'
+      }
+      if (session.source) {
+        const selected = el('details', null, footer, 'pmw-source')
+        selected.open = Boolean(w.sourceOpen)
+        selected.addEventListener('toggle', () => { w.sourceOpen = selected.open })
+        el('summary', `选段 · 第 ${session.source.page || '?'} 页 · ${session.source.text.slice(0, 35)}`, selected)
+        el('blockquote', session.source.text, selected)
+        button(selected, '存为卡片', () => this.capture(session), !w.loaded)
+        button(selected, '清除选段', () => { session.source = null; sidebar.refresh(session) })
+      }
+      input = el('textarea', null, footer)
+      input.value = session.draft; input.maxLength = 1800; input.placeholder = '针对这篇，继续问…（可用系统听写口述）'
+      input.disabled = !w.loaded
+      input.setAttribute('aria-label', '继续追问'); input.dataset.input = 'chat'
+      input.addEventListener('input', () => { session.draft = input.value })
+      // Blur occurs before the adjacent Send button's click. Persist silently so
+      // replacing the DOM here cannot swallow that click.
+      input.addEventListener('change', () => { if (w.loaded) void this.persist(session, false) })
+      input.addEventListener('keydown', event => {
+        if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); void this.run(session, 'chat', win) }
+      })
+      const send = el('div', null, footer, 'pmw-row')
+      el('span', w.loaded ? (w.storageError ? '保存异常' : '本机阅读记录') : '正在载入记录…', send, 'pmw-muted')
+      const actionsRight = el('div', null, send, 'pmw-actions')
+      if (session.busy) button(actionsRight, '停止', () => sidebar.cancel(session))
+      button(actionsRight, session.busy ? '生成中…' : '发送', () => this.run(session, 'chat', win), busy).className = 'pmw-primary'
     }
-    if (session.source) {
-      const selected = el('details', null, footer, 'pmw-source')
-      selected.open = Boolean(w.sourceOpen)
-      selected.addEventListener('toggle', () => { w.sourceOpen = selected.open })
-      el('summary', `选段 · 第 ${session.source.page || '?'} 页 · ${session.source.text.slice(0, 35)}`, selected)
-      el('blockquote', session.source.text, selected)
-      button(selected, '存为卡片', () => this.capture(session), !w.loaded)
-      button(selected, '清除选段', () => { session.source = null; sidebar.refresh(session) })
-    }
-    const input = el('textarea', null, footer)
-    input.value = session.draft; input.maxLength = 1800; input.placeholder = '针对这篇，继续问…（可用系统听写口述）'
-    input.disabled = !w.loaded
-    input.setAttribute('aria-label', '继续追问'); input.dataset.input = 'chat'
-    input.addEventListener('input', () => { session.draft = input.value })
-    // Blur occurs before the adjacent Send button's click. Persist silently so
-    // replacing the DOM here cannot swallow that click.
-    input.addEventListener('change', () => { if (w.loaded) void this.persist(session, false) })
-    input.addEventListener('keydown', event => {
-      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); void this.run(session, 'chat', win) }
-    })
-    const send = el('div', null, footer, 'pmw-row')
-    el('span', w.loaded ? (w.storageError ? '保存异常' : '本机阅读记录') : '正在载入记录…', send, 'pmw-muted')
-    const actionsRight = el('div', null, send, 'pmw-actions')
-    if (session.busy) button(actionsRight, '停止', () => sidebar.cancel(session))
-    button(actionsRight, session.busy ? '生成中…' : '发送', () => this.run(session, 'chat', win), busy).className = 'pmw-primary'
     const error = session.error || w.storageError
     if (error || session.status) {
       const status = el('div', error || session.status, footer, error ? 'pmw-error' : 'pmw-muted')
@@ -724,10 +1227,10 @@ var PaperMindWorkspace = {
     // who scrolled up to an earlier entry is not pulled back when it finishes.
     const switched = w.shownMode !== w.mode, started = Boolean(live) && !w.shownLive
     w.shownMode = w.mode; w.shownLive = Boolean(live)
-    content.scrollTop = w.mode === 'read' && (switched || started || nearBottom) || live && nearBottom
+    content.scrollTop = (w.mode === 'read' || w.mode === 'quiz') && (switched || started || nearBottom) || live && nearBottom
       ? content.scrollHeight : switched ? 0 : scrollTop
     if (focusName) { const target = root.querySelector(`[data-input="${focusName}"]`); if (target) { target.focus(); target.setSelectionRange(...selection) } }
-    else if (w.focusAsk) { w.focusAsk = false; input.focus() }
+    else if (w.focusAsk && w.mode === 'read') { w.focusAsk = false; input.focus() }
   },
 
   // Editing happens inside the card; a multi-paragraph card cannot fit a one-line prompt.
@@ -741,6 +1244,101 @@ var PaperMindWorkspace = {
     await this.persist(session)
   },
 
+  // Keep the preferences palette inside the settings view and transparent to the host window.
+  settingsStyles: `
+  .pmw.pmw-prefs,.pmw-settings,.pmw-scroll:has(>.pmw-settings){color:var(--pm-fg);background:transparent;color-scheme:light dark;
+    --pm-bg:transparent;--pm-fg:light-dark(#2c3330,#dce4df);--pm-sub:light-dark(#646e69,#9aa6a0);
+    --pm-ink:light-dark(#1c2320,#eef3f0);--pm-line:light-dark(#1c24201a,#ebf3ee1f);
+    --pm-control:light-dark(#1c242026,#ebf3ee2e);--pm-field-line:light-dark(#1c24202e,#ebf3ee33);
+    --pm-hover:light-dark(#1c24200d,#ffffff12);--pm-soft:light-dark(#1c24200a,#ffffff0d);
+    --pm-field:light-dark(#ffffff,#ffffff10);--pm-raised:light-dark(#ffffff,#ffffff18);
+    --pm-shadow-color:light-dark(#141c1810,#00000047);
+    --pm-accent:light-dark(#2f5d4b,#86be9f);--pm-mark:light-dark(#2f5d4b,#86be9f);
+    --pm-tint:light-dark(#2f5d4b0f,#86be9f1c);--pm-tint-line:light-dark(#2f5d4b57,#86be9f61);
+    --pm-start:light-dark(#2f5d4b14,#86be9f24);--pm-link:light-dark(#2f5d4b,#95c9ab);
+    --pm-primary:light-dark(#2f5d4b,#4a7c64);--pm-primary-hover:light-dark(#254c3d,#568c72)}
+  .pmw.pmw-prefs{display:block;height:auto;overflow:visible;max-width:780px}
+  .pmw .pmw-settings :is(input,select,textarea):focus{border-color:var(--pm-accent);box-shadow:0 0 0 2.5px light-dark(#2f5d4b29,#86be9f38)}
+  .pmw-settings{container-type:inline-size;min-width:0;font:13px/1.55 system-ui}
+  .pmw-settings [hidden]{display:none!important}.pmw-settings .pmw-muted{opacity:1;color:var(--pm-sub)}
+  .pmw-settings button{margin:0;line-height:1.45;min-height:29px;border-radius:7px}
+  .pmw .pmw-brand button:not(.pmw-primary):not(.pmw-link),.pmw .pmw-pages button:not(.pmw-primary):not(.pmw-link):not(.pmw-forget):not(.pmw-access-switch){background:var(--pm-field);border-color:var(--pm-control);box-shadow:0 1px 2px var(--pm-shadow-color)}
+  .pmw .pmw-brand button:not(.pmw-primary):not(.pmw-link):not(:disabled):hover,.pmw .pmw-pages button:not(.pmw-primary):not(.pmw-link):not(.pmw-forget):not(.pmw-access-switch):not(:disabled):hover{background:var(--pm-raised);border-color:var(--pm-field-line)}
+  .pmw .pmw-settings .pmw-primary{box-shadow:0 1px 2px var(--pm-shadow-color)}
+  .pmw-brand{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0;padding:2px 0 16px;color:var(--pm-ink)}
+  .pmw-brand img{width:30px;height:30px;border-radius:7px;margin-right:2px}
+  .pmw-brand>span{font-size:13px;color:var(--pm-sub)}
+  .pmw-brand .pmw-version{font:11.5px/1.4 system-ui;color:var(--pm-sub);background:var(--pm-hover);padding:2px 8px;border-radius:99px;margin-left:2px;font-variant-numeric:tabular-nums}
+  .pmw-brand .pmw-actions{margin-left:auto;gap:10px}
+  .pmw .pmw-brand .pmw-auto,.pmw .pmw-records label{display:flex;align-items:center;gap:6px;font-size:13px;margin:0;cursor:pointer}
+  .pmw .pmw-brand .pmw-auto{font-size:12px;color:var(--pm-sub);white-space:nowrap}
+  .pmw .pmw-settings input[type=checkbox]{margin:0;padding:0;accent-color:var(--pm-primary);cursor:pointer}
+  .pmw-release{font-size:11.5px;color:var(--pm-sub);background:var(--pm-hover);padding:2px 8px;border-radius:99px;white-space:nowrap}.pmw-release:empty{display:none}
+  .pmw .pmw-recheck{display:inline-flex;align-items:center;justify-content:center;width:29px;padding:0}
+  .pmw-release[data-state=latest]{display:inline-flex;align-items:center;gap:5px;color:light-dark(#168044,#65d990);background:transparent;padding:0;font-size:12px}
+  .pmw-brand .pmw-release svg{width:14px;height:14px}
+  .pmw-update:not(:empty){font-size:12px;color:var(--pm-sub);margin:-8px 0 12px;text-align:right}
+  .pmw-layout{display:grid;grid-template-columns:168px minmax(0,1fr);padding:20px 0 22px;border-block:1px solid var(--pm-line)}
+  .pmw-sections{display:flex;flex-direction:column;gap:4px;padding-right:16px}
+  .pmw .pmw-sections button{position:relative;display:flex;align-items:center;gap:9px;text-align:left;padding:8px 10px 8px 13px;border:1px solid transparent;border-radius:8px;background:transparent;box-shadow:none;color:var(--pm-sub)}
+  .pmw .pmw-sections button:not([aria-current=page]):hover{background:var(--pm-hover);border-color:transparent;color:var(--pm-ink)}
+  .pmw-sections svg,.pmw-brand svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+  .pmw-sections svg{opacity:.85}
+  .pmw .pmw-sections button[aria-current=page]{background:var(--pm-raised);border-color:var(--pm-line);box-shadow:0 1px 2px var(--pm-shadow-color);color:var(--pm-ink);font-weight:600}
+  .pmw .pmw-sections button[aria-current=page]::before{content:'';position:absolute;left:4px;top:8px;bottom:8px;width:3px;border-radius:99px;background:var(--pm-accent)}
+  .pmw-sections button[aria-current=page] svg{stroke:var(--pm-accent);opacity:1}
+  .pmw-pages{min-width:0;border-left:1px solid var(--pm-line);padding:2px 0 4px 28px;min-height:250px}
+  .pmw .pmw-page h3{margin:0;font-size:15.5px;font-weight:600;color:var(--pm-ink);letter-spacing:.1px}
+  .pmw .pmw-page .pmw-intro,.pmw .pmw-history-access>.pmw-row+p{margin:4px 0 18px;font-size:12.5px;color:var(--pm-sub)}
+  .pmw-page details{border-top:1px solid var(--pm-line);padding-top:12px;margin-top:16px}
+  .pmw-page summary{color:var(--pm-sub);font-size:12.5px}.pmw-page summary:hover{color:var(--pm-ink)}.pmw-settings label{font-size:13px}
+  .pmw-page label.pmw-check,.pmw-page .pmw-setting-row{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:13px 0;margin:0;border-bottom:1px solid var(--pm-line)}
+  .pmw-page .pmw-check input{order:1;width:15px;height:15px}.pmw-page .pmw-check span{flex:1}
+  .pmw .pmw-setting-row select{max-width:100%;min-width:172px;margin:0}.pmw-session{display:flex;align-items:center;gap:7px;color:var(--pm-sub)}
+  .pmw-session::before{content:'';width:7px;height:7px;border-radius:50%;background:light-dark(#a4aea9,#6d7872)}
+  .pmw-session[data-state=ok]::before{background:var(--pm-accent);box-shadow:0 0 0 2px var(--pm-tint)}.pmw-session:is([data-state=error],[data-state=offline])::before{background:light-dark(#b55449,#e5938a)}
+  .pmw .pmw-paper-select select{width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .pmw-paper-select strong{display:block;font-size:13px;color:var(--pm-ink);overflow-wrap:anywhere}
+  .pmw-paper-select{margin-top:14px}
+  .pmw-records h4{color:var(--pm-ink);font-size:13.5px;font-weight:600;margin:18px 0 8px}
+  .pmw-choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .pmw .pmw-choices label{background:var(--pm-soft);padding:9px 11px;border:1px solid var(--pm-line);border-radius:8px}
+  .pmw .pmw-choices label:has(:checked){background:light-dark(#f6faf7,#86be9f1c);border-color:var(--pm-tint-line);box-shadow:0 1px 2px var(--pm-shadow-color)}
+  .pmw .pmw-records label:has(:disabled){color:var(--pm-sub);opacity:.65;cursor:default}
+  .pmw-count{margin-left:auto;color:var(--pm-sub);font-size:12px;font-variant-numeric:tabular-nums}
+  .pmw-extras{display:flex;gap:18px;margin:12px 0 14px;flex-wrap:wrap}
+  .pmw-records .pmw-actions{gap:8px}.pmw-backup{margin-top:20px;padding-top:2px;border-top:1px solid var(--pm-line)}
+  .pmw .pmw-backup p{margin:4px 0 12px}.pmw-records [role=status]:not(:empty){margin-top:8px}
+  @container (max-width:290px){.pmw .pmw-choices label{font-size:12px;padding:7px 8px;gap:4px}}
+  .pmw-about,.pmw-feedback{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.pmw-about{padding:12px 0 2px}.pmw-feedback{margin-left:auto}
+  .pmw .pmw-about .pmw-link,.pmw .pmw-brand .pmw-link{color:var(--pm-sub)}.pmw .pmw-about .pmw-link:hover,.pmw .pmw-brand .pmw-link:hover{color:var(--pm-ink);background:transparent}
+  .pmw .pmw-models label{margin-top:0;color:var(--pm-fg)}.pmw .pmw-models label>input,.pmw .pmw-models label>select{min-width:0;max-width:100%;height:34px;padding:4px 10px;border-radius:8px}
+  .pmw .pmw-models button.pmw-forget{display:block;margin:-6px 0 10px auto;border:0;background:transparent;box-shadow:none;font-size:12px;min-height:22px;padding:0;color:light-dark(#9f463d,#e79d94)}
+  .pmw .pmw-models button.pmw-forget:hover{background:transparent;text-decoration:underline}
+  .pmw .pmw-models .pmw-picker{margin:10px 0 14px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}.pmw-picker span{margin-left:0}
+  .pmw-models .pmw-actions{margin-top:16px;gap:8px}.pmw-models p:last-child{margin:8px 0 0}
+  @container (min-width:600px){
+    .pmw .pmw-models label{display:grid;grid-template-columns:116px minmax(0,1fr);align-items:center;gap:12px;margin:0 0 11px}
+    .pmw .pmw-models label>input,.pmw .pmw-models label>select{grid-column:2;margin:0!important}
+    .pmw .pmw-models .pmw-picker,.pmw-models .pmw-actions,.pmw-models p:last-child,.pmw .pmw-models label+p{margin-left:128px}
+  }
+  @container (max-width:599px){
+    .pmw-layout{display:block;padding:12px 0 8px}
+    .pmw-sections{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:4px;margin-bottom:14px;background:var(--pm-hover);border-radius:10px}
+    .pmw .pmw-sections button{justify-content:center;gap:6px;font-size:12px;padding:7px 4px;border-radius:7px}
+    .pmw .pmw-sections button[aria-current=page]::before{display:none}
+    .pmw-sections svg{width:14px;height:14px}
+    .pmw-pages{border:0;padding:4px 0 6px;min-height:0}.pmw-brand{padding-bottom:12px;gap:6px}.pmw-brand img{width:26px;height:26px}
+    .pmw-brand>span:not(.pmw-version){display:none}.pmw-brand .pmw-actions{gap:6px}
+    .pmw-brand button,.pmw .pmw-about button{font-size:12px}.pmw-about,.pmw-feedback{gap:8px}.pmw .pmw-page h3{font-size:14.5px}
+    .pmw .pmw-models label{margin-top:8px}.pmw-page .pmw-setting-row{padding:10px 0}
+  }
+  @container (max-width:315px){.pmw-sections svg{display:none}.pmw-brand .pmw-actions{margin:0;width:100%;justify-content:space-between}.pmw-page .pmw-setting-row select{min-width:0}}
+  .pmw .pmw-history-access .pmw-access-switch{min-height:21px}
+  .pmw button.pmw-access-switch{width:36px;height:21px;flex:none;padding:2px;border:0;border-radius:12px;background:var(--pm-control);box-shadow:none}.pmw button.pmw-access-switch[aria-checked=true]{background:var(--pm-primary)}
+  .pmw-access-switch::before{content:'';display:block;width:17px;height:17px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.22);transition:transform .16s ease}.pmw-access-switch[aria-checked=true]::before{transform:translateX(15px)}
+  `,
+
   styles: `
   .pmw{color-scheme:light dark;--pm-bg:light-dark(#fffefa,#242a26);--pm-fg:light-dark(#273d30,#e5eee7);--pm-line:#89988844;--pm-control:#89988855;--pm-field-line:#89988877;--pm-hover:#78968118;--pm-soft:#78968112;--pm-field:light-dark(#fff,#1f2521);--pm-raised:light-dark(#fff,#2c332e);--pm-accent:light-dark(#365d4b,#8fbf9f);--pm-mark:#6b8b73;--pm-start:light-dark(#e3eee4,#3a5443);--pm-link:light-dark(#3f6e55,#9cc7ab);--pm-primary:light-dark(#365d4b,#4a7559);--pm-primary-hover:light-dark(#2b4c3d,#55836a)}
   .pmw{background:var(--pm-bg);color:var(--pm-fg);font:14px/1.65 system-ui;display:flex;flex:1;flex-direction:column;box-sizing:border-box;width:100%;max-width:100%;min-width:0;height:100%;min-height:0;overflow:hidden}
@@ -753,12 +1351,14 @@ var PaperMindWorkspace = {
   .pmw h3{font-size:15px;margin:12px 0 8px}.pmw h4{font-size:14px;margin:16px 0 6px}.pmw p{margin:10px 0}.pmw-row{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap}
   .pmw-title{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:7px}.pmw-muted{font-size:12px;opacity:.72}.pmw-scroll{flex:1;min-height:0;overflow:auto;padding:12px 15px}.pmw-actions{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
   .pmw .pmw-start{border-left:3px solid var(--pm-mark);padding-left:10px;margin:0 0 12px}.pmw .pmw-start-action{background:var(--pm-start);border-color:var(--pm-mark);font-weight:600}
+  .pmw-quiz-map{margin:0 0 10px;padding:8px 10px;border-radius:8px;background:var(--pm-soft);font-size:13px}
+  .pmw-quiz-map summary{font-weight:600;color:var(--pm-accent)}.pmw-quiz-map .pmw-row{margin:5px 0}
   .pmw-card{border:1px solid var(--pm-line);border-radius:9px;padding:12px;margin:10px 0}.pmw-ask{background:var(--pm-soft);border-color:transparent}.pmw-card-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:4px}.pmw .pmw-card-head h3{margin:0}.pmw-card .pmw-actions{margin-top:8px}.pmw .pmw-end{margin-left:auto}
   .pmw-text{white-space:pre-wrap;overflow-wrap:anywhere}.pmw .pmw-text p{margin:0 0 8px}.pmw .pmw-text p:last-child{margin-bottom:0}.pmw .pmw-text ul,.pmw .pmw-text ol{margin:0 0 8px;padding-left:20px}
   .pmw .pmw-editor textarea{height:auto;margin-top:4px;resize:vertical}.pmw-editor .pmw-actions{justify-content:flex-end}
   .pmw label{display:block;font-size:12px;margin-top:10px}.pmw input,.pmw select{font:inherit;font-size:13px;color:inherit;background:var(--pm-field);border:1px solid var(--pm-field-line);border-radius:7px;padding:6px 8px}.pmw input:focus,.pmw select:focus,.pmw textarea:focus{outline:none;border-color:var(--pm-mark);box-shadow:0 0 0 2px #6b8b7326}.pmw select:disabled{opacity:.6}.pmw .pmw-check{display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer}.pmw .pmw-check input{margin:0;padding:0;accent-color:var(--pm-primary)}.pmw .pmw-translation{margin-top:8px;padding-top:8px;border-top:1px dashed var(--pm-control)}.pmw textarea{font:inherit;width:100%;height:66px;resize:vertical;padding:8px;background:transparent;color:inherit;border:1px solid var(--pm-field-line);border-radius:8px;margin-top:8px}
   .pmw-menu{position:relative;margin:2px}.pmw-menu summary{list-style:none;border:1px solid var(--pm-control);border-radius:7px;padding:4px 10px}.pmw-menu summary::-webkit-details-marker{display:none}
   .pmw-menu[open]>div{position:absolute;z-index:3;top:calc(100% + 4px);left:0;display:flex;flex-direction:column;min-width:120px;padding:4px;background:var(--pm-raised);border:1px solid var(--pm-control);border-radius:8px;box-shadow:0 6px 18px #0002}.pmw .pmw-menu div button{border-color:transparent;text-align:left;margin:0}
-  .pmw.pmw-prefs{display:block;height:auto;overflow:visible;background:transparent;max-width:640px}.pmw-source{margin-top:8px;font-size:13px}.pmw-source summary{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pmw blockquote{max-height:100px;overflow:auto;margin:6px;white-space:pre-wrap}.pmw-error{color:light-dark(#a4362e,#ffa79e);font-size:13px;white-space:pre-wrap}
+  .pmw-source{margin-top:8px;font-size:13px}.pmw-source summary{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pmw blockquote{max-height:100px;overflow:auto;margin:6px;white-space:pre-wrap}.pmw-error{color:light-dark(#a4362e,#ffa79e);font-size:13px;white-space:pre-wrap}
   `,
 }
