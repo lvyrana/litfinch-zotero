@@ -10,8 +10,8 @@
 阅读记录留在本机，AI 直连个人 API 或本机模型。
 
 <p>
-  <a href="https://github.com/lvyrana/litfinch-zotero/releases/latest"><img src="https://img.shields.io/badge/version-0.10.5-1E3A5F?style=flat-square" alt="Version 0.10.5"></a>
-  <img src="https://img.shields.io/badge/Zotero-7%E2%80%9310-2F6652?style=flat-square" alt="Zotero 7-10">
+  <a href="https://github.com/lvyrana/litfinch-zotero/releases/latest"><img src="https://img.shields.io/badge/version-0.10.6-1E3A5F?style=flat-square" alt="Version 0.10.6"></a>
+  <img src="https://img.shields.io/badge/Zotero-7%E2%80%9311-2F6652?style=flat-square" alt="Zotero 7-11">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-4A5568?style=flat-square" alt="AGPL-3.0-only"></a>
   <img src="https://img.shields.io/badge/data-local--first-2F6652?style=flat-square" alt="Local-First">
 </p>
@@ -134,6 +134,12 @@
 **Gemini**　使用 Google 官方兼容地址 `https://generativelanguage.googleapis.com/v1beta/openai` 时，精读和翻译列表会标出已知的新用户限制。检查连接仅获取模型列表，未标注的模型也可能需要额外权限。如果 Google 提示新用户无法使用 `gemini-2.5-flash`，可将对应模型换成 `gemini-3.5-flash-lite` 并保存。翻译留空时沿用精读模型。
 
 ---
+
+## 0.10.6 更新内容
+
+支持 Zotero 7–11。Zotero 11 可同时打开多个文库标签和阅读窗口。精读和翻译跟随划词所在的窗口，同一篇论文的卡片与历史仍可共用。修复了 PDF 总页数偶尔一直显示「?」和停止后立即重试时回答不刷新的问题。
+
+使用原来的 Zotero 配置目录时，可直接更新插件，继续使用已保存的模型设置、密钥和阅读记录。已升级到 Zotero 11 且旧插件被停用时，可从[正式版](https://github.com/lvyrana/litfinch-zotero/releases/latest)下载 `papermind-connector.xpi` 覆盖安装。
 
 ## 0.10.5 更新内容
 

@@ -1,5 +1,5 @@
 /* Copyright (C) 2026 lvyrana · SPDX-License-Identifier: AGPL-3.0-only */
-/* global Zotero, Services, Components, PaperMind */
+/* global Zotero, PaperMind */
 var PaperMindAI = {
   pref: 'extensions.papermind.ai', realm: 'LitFinch personal AI key', status: '', revision: 0,
   providers: [
@@ -23,7 +23,10 @@ var PaperMindAI = {
     }
     return url.href.replace(/\/+$/, '')
   },
-  key(base) { return base ? (Services.logins.findLogins(base, null, this.realm)[0]?.password || '') : '' },
+  async key(base) {
+    const [login] = await PaperMind.findCredentials(base, this.realm)
+    return login?.password || ''
+  },
   // Only Google's compatibility endpoint treats these two spellings as aliases.
   googleAPI(base) {
     return /^https:\/\/generativelanguage\.googleapis\.com(?::443)?\/v1(?:beta)?\/openai\/*$/i.test(String(base).trim())
@@ -74,7 +77,9 @@ var PaperMindAI = {
     let rows
     if (config.mode === 'api') {
       const base = this.base(config.base, win.URL || URL)
-      const key = enteredKey ? this.checkedKey(enteredKey) : this.key(base)
+      const revision = this.revision
+      const key = enteredKey ? this.checkedKey(enteredKey) : await this.key(base)
+      if (revision !== this.revision) throw new Error('AI 连接已改变，请重新获取模型。')
       if (!key && !base.startsWith('http://')) throw new Error('请填写当前服务的 API 密钥后获取模型。')
       const controller = new win.AbortController(), timer = win.setTimeout(() => controller.abort(), 15000)
       try {
@@ -98,13 +103,9 @@ var PaperMindAI = {
       if (!next.model) throw new Error('请填写服务商提供的精读模型名称。')
       if (key) {
         const normalizedKey = this.checkedKey(key)
-        const LoginInfo = new Components.Constructor('@mozilla.org/login-manager/loginInfo;1', Components.interfaces.nsILoginInfo, 'init')
-        const entry = new LoginInfo(next.base, null, this.realm, 'personal', normalizedKey, '', '')
-        const old = Services.logins.findLogins(next.base, null, this.realm)[0]
-        if (old) Services.logins.modifyLogin(old, entry)
-        else await Services.logins.addLoginAsync(entry)
+        await PaperMind.saveCredential(next.base, this.realm, 'personal', normalizedKey)
       }
-      if (!this.key(next.base) && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(?=[:/]|$)/.test(next.base)) throw new Error('请填写自己的 API 密钥。')
+      if (!await this.key(next.base) && !next.base.startsWith('http://')) throw new Error('请填写自己的 API 密钥。')
     }
     if (key || next.base !== this.config().base) this.googleRestrictions.clear()
     Zotero.Prefs.set(this.pref, JSON.stringify(next), true)
@@ -113,7 +114,7 @@ var PaperMindAI = {
   },
   async forgetKey() {
     const base = this.config().base
-    if (base) for (const entry of Services.logins.findLogins(base, null, this.realm)) Services.logins.removeLogin(entry)
+    for (const entry of await PaperMind.findCredentials(base, this.realm)) await PaperMind.removeCredential(entry)
     this.googleRestrictions.clear()
     this.revision++; this.status = '已移除当前服务的本机密钥。'
   },
@@ -189,8 +190,7 @@ var PaperMindAI = {
     const messages = this.messages(endpoint, payload)
     let content
     if (config.mode === 'api') {
-      const base = this.base(config.base, win.URL || URL), key = this.key(base)
-      if (!key && !base.startsWith('http://')) throw new Error('尚未保存个人 API 密钥，请在设置中填写。')
+      const base = this.base(config.base, win.URL || URL), key = await this.key(base)
       const post = stream => win.fetch(base + '/chat/completions', {
         method: 'POST', redirect: 'error', credentials: 'omit', signal,
         headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: 'Bearer ' + key } : {}) },
@@ -198,6 +198,8 @@ var PaperMindAI = {
       })
       const google = this.googleAPI(base), id = this.modelId(base, config.model)
       const send = async stream => {
+        if (signal?.aborted || revision !== this.revision) throw new Error('AI 连接已改变或请求已取消。')
+        if (!key && !base.startsWith('http://')) throw new Error('尚未保存个人 API 密钥，请在设置中填写。')
         const response = await post(stream)
         if (!google || response.status !== 404) return response
         const detail = await response.text?.().catch(() => '') || ''

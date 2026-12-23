@@ -46,15 +46,15 @@ test('stale packaged source and empty license block release', () => fixture((roo
   assert.throws(() => auditPackage(root, xpi), /Empty or mismatched member: LICENSE/)
 }))
 
-test('update manifest generator emits GitHub release URL, sha256 hash and Zotero 10 compatibility', () => fixture((root, xpi) => {
+test('update manifest generator emits GitHub release URL, sha256 hash and Zotero 7–11 compatibility', () => fixture((root, xpi) => {
   writeFileSync(join(root, 'manifest.json'), JSON.stringify({
-    version: '0.10.1',
-    applications: { zotero: { id: 'papermind-connector@papermind.local', strict_min_version: '6.999', strict_max_version: '10.*' } },
+    version: '0.10.6',
+    applications: { zotero: { id: 'papermind-connector@papermind.local', strict_min_version: '6.999', strict_max_version: '11.*' } },
   }))
   const updates = buildUpdateManifest(root, xpi)
   const entry = updates.addons['papermind-connector@papermind.local'].updates[0]
-  assert.equal(entry.version, '0.10.1')
-  assert.equal(entry.update_link, 'https://github.com/lvyrana/litfinch-zotero/releases/download/v0.10.1/papermind-connector.xpi')
+  assert.equal(entry.version, '0.10.6')
+  assert.equal(entry.update_link, 'https://github.com/lvyrana/litfinch-zotero/releases/download/v0.10.6/papermind-connector.xpi')
   assert.match(entry.update_hash, /^sha256:[a-f0-9]{64}$/)
-  assert.deepEqual(entry.applications.zotero, { strict_min_version: '6.999', strict_max_version: '10.*' })
+  assert.deepEqual(entry.applications.zotero, { strict_min_version: '6.999', strict_max_version: '11.*' })
 }))

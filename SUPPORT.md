@@ -2,10 +2,11 @@
 
 ## 常见问题
 
-0.10.5 的自测、设置与单篇翻译已在 macOS 的 Zotero 10 试用。0.10.4 的 Gemini 提示已通过脱敏错误样例与浏览器设置页回归。0.10.3 已在 macOS 的 Zotero 10.0.6 隔离文库验证本地阅读入口、卡片保存、子笔记署名、单篇备份恢复及重启保留。断流重试使用本机模拟服务，未测试真实付费模型。Windows 与 Linux 尚未原生验收。安装与连接见 [README](README.md#安装) / [English README](README.en.md#installation)。
+0.10.6 支持 Zotero 7–11。macOS 上使用独立配置和合成文献，验证了 7.0.32、8.0.5、9.0.6 和 10.0.11 从上版插件直接升级，也验证了从 Zotero 10.0.11 配合上版插件升级至 Zotero 11.0 配合新版插件。测试包括设置、读取旧卡片、密钥更换与移除、精读、翻译、自测、重启、本机检索及停用后重新启用。Zotero 11 另测了多文库标签、独立窗口和移动阅读标签。划词事件由测试脚本触发，模型回复来自本机模拟服务。Windows、Linux 和真实付费模型未在本轮实测。安装与连接见 [README](README.md#安装) / [English README](README.en.md#installation)。
 
 | 问题 | 处理方式 |
 |---|---|
+| 升级到 Zotero 11 后插件被停用 | 在插件管理器检查更新，或从 [GitHub Releases](https://github.com/lvyrana/litfinch-zotero/releases/latest) 下载最新版 XPI 覆盖安装。继续使用原配置目录。 |
 | 没有「研雀」入口 | 先看插件版本，再确认已打开 PDF；旧公开包仍显示 PaperMind，不能按新版阅读台寻找按钮 |
 | 旧版收不到更新 | 0.10.0 及更早版本可从 GitHub Releases 下载最新 XPI 覆盖安装，升级后使用 GitHub 更新源 |
 | 打开阅读台后需要连接 AI | 本地阅读无需登录研雀。生成内容前在「连接 AI」里选择个人 API 或本机模型 |

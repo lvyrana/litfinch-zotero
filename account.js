@@ -1,29 +1,30 @@
 /* Copyright (C) 2026 lvyrana · SPDX-License-Identifier: AGPL-3.0-only */
-/* global Zotero, Services, Components, PaperMind */
+/* global Zotero, Services, PaperMind */
 var PaperMindAccount = {
   realm: 'PaperMind account session',
   cached: new Map(), pending: null, starting: false, status: '', generation: 0,
 
-  record(base = PaperMind.getBaseURL()) {
+  async load(base = PaperMind.getBaseURL()) {
     if (!base) return null
     if (!this.cached.has(base)) {
-      const login = Services.logins.findLogins(base, null, this.realm)[0]
+      const [login] = await PaperMind.findCredentials(base, this.realm)
       let value = null
       if (login) {
         try { value = JSON.parse(login.password) } catch { throw new Error('登录记录无法读取，请重新登录。') }
       }
-      this.cached.set(base, value)
+      if (!this.cached.has(base)) this.cached.set(base, value)
     }
+    return this.record(base)
+  },
+
+  record(base = PaperMind.getBaseURL()) {
+    if (!base) return null
+    if (!this.cached.has(base)) throw new Error('登录记录尚未载入，请重新连接。')
     return this.cached.get(base)
   },
 
   async save(base, record) {
-    if (!base) throw new Error('服务地址无效，请重新设置连接。')
-    const LoginInfo = new Components.Constructor('@mozilla.org/login-manager/loginInfo;1', Components.interfaces.nsILoginInfo, 'init')
-    const next = new LoginInfo(base, null, this.realm, record.account.id, JSON.stringify(record), '', '')
-    const old = Services.logins.findLogins(base, null, this.realm)[0]
-    if (old) Services.logins.modifyLogin(old, next)
-    else await Services.logins.addLoginAsync(next)
+    await PaperMind.saveCredential(base, this.realm, record.account.id, JSON.stringify(record))
     this.cached.set(base, record)
   },
 
@@ -90,10 +91,10 @@ var PaperMindAccount = {
       // Saving can yield. A cancelled/replaced attempt must not re-enter the account.
       if (pending !== this.pending || pending.base !== PaperMind.getBaseURL()) {
         await this.request(pending.win, pending.base, 'logout', {}, data.token).catch(() => {})
-        for (const login of Services.logins.findLogins(pending.base, null, this.realm)) {
-          if (JSON.parse(login.password).token === data.token) Services.logins.removeLogin(login)
+        for (const login of await PaperMind.findCredentials(pending.base, this.realm)) {
+          if (JSON.parse(login.password).token === data.token) await PaperMind.removeCredential(login)
         }
-        if (this.cached.get(pending.base)?.token === data.token) this.cached.delete(pending.base)
+        if (this.cached.get(pending.base)?.token === data.token) this.cached.set(pending.base, null)
         return
       }
       this.pending = null
@@ -131,14 +132,14 @@ var PaperMindAccount = {
       }
     }
     if (record && !localDisconnect) await this.request(win, base, 'logout', {}, record.token)
+    if (base) {
+      for (const login of await PaperMind.findCredentials(base, this.realm)) await PaperMind.removeCredential(login)
+      this.cached.set(base, null)
+    }
     if (record?.account.data_uid === Zotero.Prefs.get(PaperMind.PREF_UID, true)) {
       // The old UID now belongs to the account. Keep its files; start a clean guest space.
       Zotero.Prefs.set(PaperMind.PREF_UID, win.crypto.randomUUID(), true)
       Zotero.Prefs.set(PaperMind.PREF_LOCAL_ONLY, true, true)
-    }
-    if (base) {
-      for (const login of Services.logins.findLogins(base, null, this.realm)) Services.logins.removeLogin(login)
-      this.cached.set(base, null)
     }
     this.status = localDisconnect
       ? '已断开本机登录，本地记录保留；远端会话未撤销，请在安全服务地址或服务管理端处理。'

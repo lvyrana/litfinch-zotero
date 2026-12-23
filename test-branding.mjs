@@ -13,7 +13,8 @@ test('LitFinch display name keeps the existing installation and update identity'
   assert.equal(manifest.homepage_url, 'https://github.com/lvyrana/litfinch-zotero')
   assert.equal(manifest.applications.zotero.id, 'papermind-connector@papermind.local')
   assert.equal(manifest.applications.zotero.update_url, 'https://github.com/lvyrana/litfinch-zotero/releases/latest/download/updates.json')
-  assert.equal(manifest.applications.zotero.strict_max_version, '10.*')
+  assert.equal(manifest.applications.zotero.strict_min_version, '6.999')
+  assert.equal(manifest.applications.zotero.strict_max_version, '11.*')
 })
 
 test('existing device settings and Login Manager realm survive the display rename', () => {

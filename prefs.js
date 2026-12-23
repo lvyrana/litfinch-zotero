@@ -2,6 +2,8 @@
 /* global Zotero, document, setTimeout */
 // The pane fragment may be inserted after this script runs, so wait briefly for it.
 (function render(attempt = 0) {
+  // Zotero also evaluates a root prefs.js for default values before a window exists.
+  if (typeof document === 'undefined') return
   const root = document.getElementById('litfinch-prefs-root')
   if (root && !root.dataset.ready) {
     root.dataset.ready = '1'

@@ -20,8 +20,14 @@ try {
     const prefs = window.__prefs = new Map(), logins = window.__logins = [], requests = window.__requests = []
     window.PaperMind = {}
     window.Zotero = { Prefs: { get: key => prefs.get(key), set: (key, value) => prefs.set(key, value) } }
-    window.Services = { logins: { findLogins: base => logins.filter(x => x.hostname === base), addLoginAsync: async entry => logins.push(entry), modifyLogin: (old, entry) => logins.splice(logins.indexOf(old), 1, entry), removeLogin: entry => logins.splice(logins.indexOf(entry), 1) } }
-    window.Components = { interfaces: {}, Constructor: function () { return function (hostname, _, realm, username, password) { Object.assign(this, { hostname, password }) } } }
+    window.Services = { logins: {
+      findLogins() { throw new Error('Synchronous lookup unavailable') },
+      searchLoginsAsync: async ({ origin, httpRealm }) => logins.filter(x => x.origin === origin && x.httpRealm === httpRealm),
+      addLoginAsync: async entry => logins.push(entry),
+      modifyLoginAsync: async (old, entry) => logins.splice(logins.indexOf(old), 1, entry),
+      removeLoginAsync: async entry => logins.splice(logins.indexOf(entry), 1),
+    } }
+    window.Components = { interfaces: {}, Constructor: function () { return function (origin, _, httpRealm, username, password) { Object.assign(this, { origin, httpRealm, password }) } } }
     window.__modelMode = 'ok'
     window.fetch = async (url, options) => {
       requests.push({ url, options })
@@ -40,7 +46,7 @@ try {
       PaperMindAI.render(window, root, el, button, __render)
     }
   })
-  await page.addScriptTag({ path: fileURLToPath(new URL('../ai.js', import.meta.url)) })
+  for (const file of ['bootstrap.js', 'ai.js']) await page.addScriptTag({ path: fileURLToPath(new URL('../' + file, import.meta.url)) })
   await page.evaluate(() => __render())
   const service = page.getByLabel('API 服务商', { exact: true })
   const base = page.getByLabel('API 基础地址', { exact: false })

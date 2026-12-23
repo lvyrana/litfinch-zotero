@@ -12,8 +12,8 @@ All reading records stay local; AI connects directly to your personal API or loc
 > **UI Language Note:** The plugin interface and default AI prompts are currently in Simplified Chinese (designed for Chinese-speaking researchers reading English and Chinese papers).
 
 <p>
-  <a href="https://github.com/lvyrana/litfinch-zotero/releases/latest"><img src="https://img.shields.io/badge/version-0.10.5-1E3A5F?style=flat-square" alt="Version 0.10.5"></a>
-  <img src="https://img.shields.io/badge/Zotero-7%E2%80%9310-2F6652?style=flat-square" alt="Zotero 7-10">
+  <a href="https://github.com/lvyrana/litfinch-zotero/releases/latest"><img src="https://img.shields.io/badge/version-0.10.6-1E3A5F?style=flat-square" alt="Version 0.10.6"></a>
+  <img src="https://img.shields.io/badge/Zotero-7%E2%80%9311-2F6652?style=flat-square" alt="Zotero 7-11">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-4A5568?style=flat-square" alt="AGPL-3.0-only"></a>
   <img src="https://img.shields.io/badge/data-local--first-2F6652?style=flat-square" alt="Local-First">
 </p>
@@ -107,6 +107,12 @@ Open **Settings** in the LitFinch reading pane, or go to **Zotero → Settings �
 **Gemini** — On Google's official OpenAI-compatible endpoint, both model pickers flag known restrictions for new users. The connection check only fetches the list. Unmarked entries may still require access. If Google rejects `gemini-2.5-flash` for new users, try `gemini-3.5-flash-lite` and save the affected setting. Translation uses the reading model when its own field is blank.
 
 ---
+
+## What changed in 0.10.6
+
+LitFinch now supports Zotero 7–11. In Zotero 11, reading and translation follow the selection in each reader window. Cards and history stay with the paper. PDF page counts now refresh after loading, and stopping an answer no longer interrupts the display of an immediate retry.
+
+Update in the same Zotero profile to keep existing settings, keys and local reading history. If Zotero 11 disabled the older plugin, install `papermind-connector.xpi` from the [latest release](https://github.com/lvyrana/litfinch-zotero/releases/latest) over it.
 
 ## What changed in 0.10.5
 

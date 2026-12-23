@@ -101,29 +101,60 @@ var PaperMindSidebar = {
     const view = { panel, launch, open: false }
     this.windows.set(win, view)
     launch.addEventListener('click', () => this.toggleWindow(win))
-    // The library selection event is DOM based; reader selection uses Notifier.
-    view.onSelect = () => { if (view.open) this.syncWindow(win) }
-    doc.getElementById('zotero-items-tree')?.addEventListener('select', view.onSelect)
+    // New library views may appear after the window opens and be recreated later.
+    view.onSelect = event => {
+      if (view.open && event.target?.closest?.('#zotero-items-tree, .zotero-items-tree')) this.syncWindow(win)
+    }
+    doc.addEventListener('select', view.onSelect, true)
     return view
   },
 
   activeItem(win) {
-    const tabID = win.Zotero_Tabs?.selectedID
-    if (tabID && tabID !== 'zotero-pane') {
+    const tabs = win.Zotero_Tabs, tabID = tabs?.selectedID
+    if (tabs?.selectedType === 'library-unloaded') return null
+    const library = tabs?.selectedIsLibrary ?? (!tabID || tabID === 'zotero-pane')
+    if (!library) {
       const reader = Zotero.Reader.getByTabID?.(tabID)
       return reader ? Zotero.Items.get(reader.itemID) : null
     }
     return win.ZoteroPane?.getSelectedItems?.()[0] || null
   },
 
+  readerWindow(reader) {
+    // In 11, getMainWindow() can return a different window containing a library.
+    if (reader._window?.Zotero_Tabs) return reader._window
+    return (reader.tabID && Zotero.getMainWindows().find(win => win.Zotero_Tabs?.selectedID === reader.tabID))
+      || Zotero.getMainWindow()
+  },
+
+  // Cards and history belong to the paper. A live selection belongs to one reader.
+  sourceFor(session, win) {
+    const tabs = win?.Zotero_Tabs
+    if (tabs?.selectedIsLibrary === undefined) return session.source
+    const reader = !tabs.selectedIsLibrary && Zotero.Reader.getByTabID?.(tabs.selectedID)
+    return session.selections?.get(reader) || null
+  },
+
+  setSource(session, win, source, reader) {
+    const tabs = win?.Zotero_Tabs
+    if (tabs?.selectedIsLibrary === undefined) { session.source = source; return }
+    reader ||= !tabs.selectedIsLibrary && Zotero.Reader.getByTabID?.(tabs.selectedID)
+    if (reader) {
+      if (source) (session.selections ||= new WeakMap()).set(reader, source)
+      else session.selections?.delete(reader)
+    }
+  },
+
   syncWindow(win, item = this.activeItem(win)) {
     const view = this.windows.get(win)
     if (!view?.open) return
     const session = this.sessionFor(item)
-    if (session && this.views.get(view.panel)?.session === session) return
+    const tabID = win.Zotero_Tabs?.selectedID
+    if (session && this.views.get(view.panel)?.session === session && view.tabID === tabID) return
     if (!session && !this.views.has(view.panel) && view.panel.querySelector('.pmw-settings')) return
     try {
       this.render(view.panel, item, session ? Zotero.Libraries.get(session.paper.libraryID).editable : false)
+      view.tabID = tabID
     } catch (error) {
       this.renderError = String(error) + '\n' + (error.stack || '')
       PaperMind.log('sidebar render failed: ' + error)
@@ -174,7 +205,7 @@ var PaperMindSidebar = {
       view.panel.parentElement?.removeAttribute('data-papermind-open')
       view.panel.remove()
       view.launch.remove()
-      win.document.getElementById('zotero-items-tree')?.removeEventListener('select', view.onSelect)
+      win.document.removeEventListener('select', view.onSelect, true)
       this.windows.delete(win)
     }
     win.document.getElementById('papermind-shell-style')?.remove()
@@ -250,13 +281,13 @@ var PaperMindSidebar = {
       + (source.page ? `?page=${source.page}` : '')
   },
 
-  async openSource(source, session) {
+  async openSource(source, session, win) {
     try {
       const attachment = Zotero.Items.getByLibraryAndKey(source.libraryID, source.attachmentKey)
       if (!attachment || !attachment.isAttachment() || attachment.deleted) {
         throw new Error('原文附件已移除或不可用。')
       }
-      await Zotero.Reader.open(attachment.id, source.page ? { pageIndex: source.page - 1 } : undefined)
+      await Zotero.Reader.open(attachment.id, source.page ? { pageIndex: source.page - 1 } : undefined, { window: win })
     } catch (error) {
       session.error = '无法返回原文：' + error.message
       this.refresh(session)
@@ -269,7 +300,7 @@ var PaperMindSidebar = {
     if (!session || !params.annotation?.text) return
     const source = this.captureSource(attachment, params.annotation)
     if (this.SHOW_WORKSPACE) {
-      session.source = source
+      this.setSource(session, this.readerWindow(reader), source, reader)
       this.refresh(session)
     }
     const previous = this.translations.get(reader)
@@ -287,16 +318,17 @@ var PaperMindSidebar = {
       const button = doc.createElement('button')
       button.textContent = label
       button.addEventListener('click', () => {
+        const win = this.readerWindow(reader)
+        if (!win || win.closed || (reader.tabID && win.Zotero_Tabs?.selectedID !== reader.tabID)) return
         if (action === 'translate') {
           void this.translateInline({ reader, doc, annotation: params.annotation, source, bar })
           return
         }
-        session.source = source
+        this.setSource(session, win, source, reader)
         session.error = ''
         this.refresh(session)
-        const win = Zotero.getMainWindow()
         this.focusPane(win, attachment)
-        if (action === 'card') void this.workspace.capture(session)
+        if (action === 'card') void this.workspace.capture(session, null, win)
         else if (action) void this.run(session, action, win)
         else if (this.SHOW_WORKSPACE) {
           // Focus the question box so the reader can type or dictate right away.
@@ -377,7 +409,7 @@ var PaperMindSidebar = {
 
   async translateInline({ reader, doc, annotation, source, bar }) {
     this.translations.get(reader)?.close()
-    const win = Zotero.getMainWindow()
+    const win = this.readerWindow(reader)
     const uiWin = doc.defaultView
     const internal = reader._internalReader
     const view = internal?._lastViewPrimary === false ? internal?._secondaryView : internal?._primaryView

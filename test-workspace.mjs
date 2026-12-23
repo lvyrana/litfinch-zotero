@@ -676,6 +676,43 @@ test('cancel and identity changes discard late responses', async () => {
   }
 })
 
+test('a cancelled request cannot clear the next request streaming refresh', async () => {
+  const f = fixture(); await f.workspace.load(f.session)
+  const calls = []
+  f.ctx.PaperMind.ai.request = async (win, endpoint, payload, signal, onDelta) => {
+    let finish, started
+    const ready = new Promise(resolve => { started = resolve })
+    const response = new Promise(resolve => { finish = resolve })
+    calls.push({ ready, finish: value => finish(value) })
+    onDelta('Streaming answer')
+    started()
+    return response
+  }
+
+  f.session.draft = 'First question'
+  const first = f.workspace.run(f.session, 'chat', f.win)
+  while (!calls.length) await new Promise(resolve => setTimeout(resolve, 0))
+  await calls[0].ready
+  const firstRequest = f.workspace.state(f.session).streamTimer.request
+  f.sidebar.cancel(f.session)
+
+  f.session.draft = 'Second question'
+  const second = f.workspace.run(f.session, 'chat', f.win)
+  while (calls.length < 2) await new Promise(resolve => setTimeout(resolve, 0))
+  await calls[1].ready
+  const secondTimer = f.workspace.state(f.session).streamTimer
+  assert.notEqual(secondTimer.request, firstRequest)
+
+  calls[0].finish({ ok: true, reply: 'Late first answer' })
+  await first
+  assert.equal(f.workspace.state(f.session).streamTimer, secondTimer)
+
+  calls[1].finish({ ok: true, reply: 'Second answer' })
+  await second
+  assert.equal(f.workspace.state(f.session).streamTimer, null)
+  assert.equal(f.session.messages.at(-1).content, 'Second answer')
+})
+
 test('page and selection are captured before asynchronous extraction', async () => {
   const f = fixture(); await f.workspace.load(f.session)
   f.session.source = { text: 'Old selected passage', page: 2, attachmentKey: f.attachment.key, libraryID: 1 }
@@ -971,4 +1008,21 @@ test('a partially streamed verdict, missing verdict and interruption never award
   await ws.run(s,'quizAnswer',f.win)
   assert.equal(w.quiz.at(-1).content,'无标记也可阅读。')
   assert.equal(ws.quizMap(w.quiz).topics[0].independent,0)
+})
+
+test('page count appears when PDF.js finishes loading without a page change', () => {
+  const f = fixture()
+  let tick, renders = 0
+  const view = { open: true }
+  f.sidebar.windows.set(f.win, view)
+  f.sidebar.syncWindow = () => {}
+  f.sidebar.refresh = () => { renders++ }
+  f.win.setInterval = fn => { tick = fn; return 1 }
+  f.sidebar.mountWindow(f.win)
+  f.app.pdfDocument = null
+  tick()
+  f.app.pdfDocument = f.pdf
+  tick()
+  tick()
+  assert.equal(renders, 2)
 })

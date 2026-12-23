@@ -25,11 +25,14 @@ var PaperMindWorkspace = {
           const session = sidebar.sessionFor(sidebar.activeItem(win))
           if (!session) return
           const active = PaperMindReaderContext.active(win, session.paper)
-          const w = this.state(session)
-          const marker = active ? `${active.attachment.key}:${active.page}` : ''
-          if (w.marker !== marker) {
-            w.marker = marker
-            if (session.source && (!active || session.source.attachmentKey !== active.attachment.key || session.source.page !== active.page)) session.source = null
+          // A page number can appear before PDF.js exposes the document.
+          const marker = active ? `${active.reader.tabID}:${active.attachment.key}:${active.page}:${active.pdf?.numPages}` : ''
+          if (view.marker !== marker) {
+            view.marker = marker
+            const source = sidebar.sourceFor(session, win)
+            if (source && (!active || source.attachmentKey !== active.attachment.key || (active.page && source.page !== active.page))) {
+              sidebar.setSource(session, win, null)
+            }
             sidebar.refresh(session)
           }
         } catch (error) { PaperMind.log('reader context refresh failed: ' + error.message) }
@@ -46,7 +49,7 @@ var PaperMindWorkspace = {
 
   state(session) {
     return session.workspace ||= { loaded: false, loading: null, revision: 0, savedRevision: 0,
-      cards: [], board: [], mode: 'read', guide: null, quiz: [], quizDraft: '', marker: '', storageError: '', writeQueue: Promise.resolve(), translating: new Set() }
+      cards: [], board: [], mode: 'read', guide: null, quiz: [], quizDraft: '', storageError: '', writeQueue: Promise.resolve(), translating: new Set() }
   },
 
   autoTranslate() { return Zotero.Prefs.get(this.cardTranslatePref, true) !== false },
@@ -54,8 +57,8 @@ var PaperMindWorkspace = {
 
   // Excerpt cards keep the original text and its translation together, so a
   // translation read in the PDF is not lost once the popup closes.
-  async translateCard(session, card, manual = false) {
-    const w = this.state(session), win = Zotero.getMainWindow(), text = card.content
+  async translateCard(session, card, manual = false, win = Zotero.getMainWindow()) {
+    const w = this.state(session), text = card.content
     w.translating ||= new Set()
     if (w.translating.has(card) || card.translation || this.mostlyChinese(text)) return
     if (!manual && (!this.autoTranslate() || PaperMind.ai?.config?.().mode !== 'api')) return
@@ -87,10 +90,10 @@ var PaperMindWorkspace = {
     session.messages.push({ role: 'user', content: question, display: question, kind: 'read' }, { ...guide, role: 'assistant', kind: 'read' })
   },
 
-  startHint(session, active) {
+  startHint(session, active, source = session.source) {
     const w = this.state(session)
     if (!w.loaded || session.busy || w.cards.length || w.board.length || w.quiz.length
-      || session.messages.length || session.source || session.draft.trim()) return null
+      || session.messages.length || source || session.draft.trim()) return null
     if (String(session.paper.getField('abstractNote') || '').trim()) {
       return { action: 'abstract', text: '先点「读摘要」，了解研究问题和主要结论。' }
     }
@@ -192,22 +195,22 @@ var PaperMindWorkspace = {
     return ['text', 'page', 'attachmentKey', 'libraryID'].every(key => (left[key] ?? null) === (right[key] ?? null))
   },
 
-  async capture(session, message) {
+  async capture(session, message, win = Zotero.getMainWindow()) {
+    const source = (message ? message.source : this.sidebar.sourceFor(session, win)) || null
     await this.load(session)
     const w = this.state(session)
     if (!w.loaded) return
-    const source = (message ? message.source : session.source) || null
     const text = message ? message.content : source?.text
     if (!text) { session.error = '先划选原文，或生成一条带读结果。'; this.sidebar.refresh(session); return }
     const origin = message ? (message.origin || 'AI 解读') : '原文'
     if (!w.cards.some(card => card.content === text && card.origin === origin
       && card.readingPage === message?.readingPage && this.sameSource(card.source, source))) {
-      const card = { id: Zotero.getMainWindow().crypto.randomUUID(), content: text,
+      const card = { id: win.crypto.randomUUID(), content: text,
         title: message?.question || '原文摘录', source: source ? { ...source } : null,
         readingPage: message?.readingPage, origin, created: new Date().toISOString() }
       w.cards.push(card)
       await this.persist(session)
-      if (!message) void this.translateCard(session, card)
+      if (!message) void this.translateCard(session, card, false, win)
     }
     session.status = '已存为卡片，可在「卡片」中查看。'; this.sidebar.refresh(session)
   },
@@ -471,7 +474,8 @@ var PaperMindWorkspace = {
     const w = this.state(session)
     const quiz = action.startsWith('quiz')
     const prompt = (quiz ? action === 'quizAnswer' ? w.quizDraft : '' : session.draft).trim()
-    const source = !quiz && !['abstract', 'map', 'page'].includes(action) && session.source ? { ...session.source } : null
+    const selection = this.sidebar.sourceFor(session, win)
+    const source = !quiz && !['abstract', 'map', 'page'].includes(action) && selection ? { ...selection } : null
     const active = action === 'abstract' ? null : PaperMindReaderContext.active(win, session.paper)
     const activeSnapshot = active ? { ...active } : null
     const controller = new win.AbortController()
@@ -532,7 +536,17 @@ var PaperMindWorkspace = {
         w.streaming.text = quiz ? this.quizReply(text, plan, true) : text
         // Streaming resets the wait limit; only a stalled service times out.
         win.clearTimeout(timer); timer = win.setTimeout(() => controller.abort(), 90000)
-        if (!w.streamTimer) w.streamTimer = win.setTimeout(() => { w.streamTimer = null; this.sidebar.refresh(session) }, 100)
+        if (w.streamTimer?.request !== request) {
+          if (w.streamTimer) win.clearTimeout(w.streamTimer.id)
+          const id = win.setTimeout(() => {
+            if (w.streamTimer?.request !== request) return
+            w.streamTimer = null
+            if (current()) this.sidebar.refresh(session)
+          }, 100)
+          // The request owns its coalesced refresh. An older request must not
+          // clear a newer retry's timer while its promise is unwinding.
+          w.streamTimer = { request, id }
+        }
       }
       let data
       try { data = await PaperMind.ai.request(win, '/api/chat', payload, controller.signal, onDelta) }
@@ -580,6 +594,10 @@ var PaperMindWorkspace = {
       if (request === session.request) session.error = controller.signal.aborted ? '已停止或等待超时，可重试。' : error.message
     } finally {
       if (timer) win.clearTimeout(timer)
+      if (w.streamTimer?.request === request) {
+        win.clearTimeout(w.streamTimer.id)
+        w.streamTimer = null
+      }
       if (w.streaming?.request === request) w.streaming = null
       if (request === session.request) { session.busy = false; session.controller = null; this.sidebar.refresh(session) }
     }
@@ -962,10 +980,11 @@ var PaperMindWorkspace = {
     }
     const content = el('main', null, root, 'pmw-scroll')
     const busy = session.busy || !w.loaded
-    const hint = w.mode === 'read' ? this.startHint(session, active) : null
+    const selectedSource = sidebar.sourceFor(session, win)
+    const hint = w.mode === 'read' ? this.startHint(session, active, selectedSource) : null
     // Page link sits in the card head so the action row stays on one line.
     const sourceLink = (parent, source) => {
-      const link = button(parent, `第 ${source.page || '?'} 页 ↗`, () => sidebar.openSource(source, session))
+      const link = button(parent, `第 ${source.page || '?'} 页 ↗`, () => sidebar.openSource(source, session, win))
       link.className = 'pmw-link'; link.setAttribute('aria-label', `原文 · 第 ${source.page || '?'} 页`)
     }
     const resultHead = (parent, label, source, heading = false) => {
@@ -1014,11 +1033,11 @@ var PaperMindWorkspace = {
       area.addEventListener('input', () => { w.editDraft = area.value })
       const cancel = () => { w.editing = null; w.editDraft = ''; sidebar.refresh(session) }
       area.addEventListener('keydown', event => {
-        if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); void this.saveEdit(session) }
+        if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); void this.saveEdit(session, win) }
         else if (event.key === 'Escape') { event.preventDefault(); cancel() }
       })
       const row = el('div', null, box, 'pmw-actions')
-      button(row, '保存', () => this.saveEdit(session), !w.loaded).className = 'pmw-primary'
+      button(row, '保存', () => this.saveEdit(session, win), !w.loaded).className = 'pmw-primary'
       button(row, '取消', cancel)
       if (w.focusEdit) { w.focusEdit = false; win.setTimeout(() => area.isConnected && area.focus(), 0) }
     }
@@ -1026,7 +1045,7 @@ var PaperMindWorkspace = {
       if (result.coverage) el('div', result.coverage, parent, 'pmw-muted')
       const row = el('div', null, parent, 'pmw-actions')
       if (saved(result)) button(row, '✓ 已存卡片', () => {}, true)
-      else button(row, '存为卡片', () => this.capture(session, result), !w.loaded)
+      else button(row, '存为卡片', () => this.capture(session, result, win), !w.loaded)
       toBoardMenu(row, result)
       return row
     }
@@ -1121,7 +1140,7 @@ var PaperMindWorkspace = {
         else if (w.translating?.has(card)) el('div', '正在生成译文…', node, 'pmw-muted pmw-translation')
         const row = el('div', null, node, 'pmw-actions')
         button(row, '编辑', () => startEdit(card))
-        if (!card.translation && !w.translating?.has(card) && !this.mostlyChinese(card.content)) button(row, '补译文', () => this.translateCard(session, card, true))
+        if (!card.translation && !w.translating?.has(card) && !this.mostlyChinese(card.content)) button(row, '补译文', () => this.translateCard(session, card, true, win))
         button(row, card.noteID ? '✓ 已存为 Zotero 笔记' : '存为 Zotero 笔记', async () => {
           card.question = card.title || '阅读卡片'
           await sidebar.saveNote(session, card, editable)
@@ -1191,14 +1210,14 @@ var PaperMindWorkspace = {
         const control = button(controls, label, () => this.run(session, action, win), busy)
         if (hint?.action === action) control.className = 'pmw-start-action'
       }
-      if (session.source) {
+      if (selectedSource) {
         const selected = el('details', null, footer, 'pmw-source')
         selected.open = Boolean(w.sourceOpen)
         selected.addEventListener('toggle', () => { w.sourceOpen = selected.open })
-        el('summary', `选段 · 第 ${session.source.page || '?'} 页 · ${session.source.text.slice(0, 35)}`, selected)
-        el('blockquote', session.source.text, selected)
-        button(selected, '存为卡片', () => this.capture(session), !w.loaded)
-        button(selected, '清除选段', () => { session.source = null; sidebar.refresh(session) })
+        el('summary', `选段 · 第 ${selectedSource.page || '?'} 页 · ${selectedSource.text.slice(0, 35)}`, selected)
+        el('blockquote', selectedSource.text, selected)
+        button(selected, '存为卡片', () => this.capture(session, null, win), !w.loaded)
+        button(selected, '清除选段', () => { sidebar.setSource(session, win, null); sidebar.refresh(session) })
       }
       input = el('textarea', null, footer)
       input.value = session.draft; input.maxLength = 1800; input.placeholder = '针对这篇，继续问…（可用系统听写口述）'
@@ -1234,12 +1253,12 @@ var PaperMindWorkspace = {
   },
 
   // Editing happens inside the card; a multi-paragraph card cannot fit a one-line prompt.
-  async saveEdit(session) {
+  async saveEdit(session, win = Zotero.getMainWindow()) {
     const w = this.state(session), item = w.editing, text = String(w.editDraft || '').trim()
     if (!item) return
     if (!text) { session.error = '内容为空，未保存。'; this.sidebar.refresh(session); return }
     w.editing = null; w.editDraft = ''; session.error = ''
-    if (item === 'new') return this.capture(session, { content: text, question: '阅读笔记', origin: '个人笔记', source: session.source })
+    if (item === 'new') return this.capture(session, { content: text, question: '阅读笔记', origin: '个人笔记', source: this.sidebar.sourceFor(session, win) }, win)
     if (text !== item.content) { item.content = text; item.origin = '个人编辑'; item.noteID = null; delete item.translation }
     await this.persist(session)
   },

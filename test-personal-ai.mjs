@@ -14,7 +14,7 @@ function fixture() {
     } },
     Components: { interfaces: {}, Constructor: function () { return function (hostname, _, httpRealm, username, password) { Object.assign(this, { hostname, httpRealm, username, password }) } } },
   })
-  vm.runInContext(fs.readFileSync(new URL('ai.js', import.meta.url), 'utf8'), ctx)
+  for (const file of ['bootstrap.js', 'ai.js']) vm.runInContext(fs.readFileSync(new URL(file, import.meta.url), 'utf8'), ctx)
   const ai = ctx.PaperMindAI
   const win = { URL, AbortController, setTimeout, clearTimeout, fetch: async (url, options) => {
     requests.push({ url, ...options }); return { ok: true, json: async () => ({ choices: [{ message: { content: 'Synthetic answer' } }] }) }
@@ -205,14 +205,14 @@ test('invalid pasted keys never overwrite existing credentials or preferences', 
   const saved = f.prefs.get(f.ai.pref), revision = f.ai.revision
   for (const invalid of ['普通中文', '   ', 'key with-space', 'key\twith-tab', 'key\n', 'key\r\n', 'key\u0000']) {
     await assert.rejects(f.ai.save({ ...config, model: 'other' }, invalid), error => /密钥格式无效/.test(error.message) && !error.message.includes(invalid))
-    assert.equal(f.ai.key(config.base), 'original-valid-key')
+    assert.equal(await f.ai.key(config.base), 'original-valid-key')
     assert.equal(f.prefs.get(f.ai.pref), saved)
     assert.equal(f.ai.revision, revision)
   }
   await f.ai.save({ ...config, translationModel: 'translator' }, '')
-  assert.equal(f.ai.key(config.base), 'original-valid-key')
+  assert.equal(await f.ai.key(config.base), 'original-valid-key')
   await f.ai.save(config, '  generic-provider-token_123==  ')
-  assert.equal(f.ai.key(config.base), 'generic-provider-token_123==')
+  assert.equal(await f.ai.key(config.base), 'generic-provider-token_123==')
   assert.doesNotMatch([...f.prefs.values()].join(), /original-valid-key|generic-provider-token/)
   assert.equal(f.requests.length, 0)
 })
@@ -227,8 +227,11 @@ test('provider refusal is bounded, does not echo credentials and never switches 
 test('provider configuration changes discard in-flight output', async () => {
   const f = fixture(); await f.ai.save({ mode: 'api', base: 'https://provider.example/v1', model: 'test' }, 'secret')
   let finish
-  f.win.fetch = () => new Promise(resolve => { finish = resolve })
+  let started
+  const ready = new Promise(resolve => { started = resolve })
+  f.win.fetch = () => new Promise(resolve => { finish = resolve; started() })
   const pending = f.ai.request(f.win, '/api/chat', {})
+  await ready
   await f.ai.save({ mode: 'none' })
   finish({ ok: true, json: async () => ({ choices: [{ message: { content: 'stale' } }] }) })
   await assert.rejects(pending, /连接已改变/)
@@ -371,4 +374,58 @@ test('Socratic tutoring is confined to self-test requests and preserves full rea
   assert.equal(messages.at(-1).content,reply)
   assert.equal(ai.messages('/api/chat',material)[0].content,ai.system)
   assert.notEqual(ai.messages('/api/translate',{mode:'tutor',text:'sample'})[0].content,ai.tutorSystem)
+})
+
+test('Zotero 11 and mixed Login Manager APIs preserve exact API paths, account sessions and other keys', async () => {
+  for (const modernWrites of [true, false]) {
+    const f = fixture(), manager = f.ctx.Services.logins
+    const config = { mode: 'api', base: 'https://provider.example/a/v1', model: 'reader' }
+    const other = { hostname: 'https://provider.example/b/v1', httpRealm: f.ai.realm, password: 'different-path' }
+    const account = { hostname: config.base, httpRealm: 'PaperMind account session', password: 'private-account' }
+    f.logins.push(other, account)
+    manager.findLogins = () => assert.fail('Zotero 11 retains a throwing synchronous stub')
+    manager.searchLoginsAsync = async ({ origin, httpRealm }) => {
+      assert.equal(origin, config.base)
+      assert.equal(httpRealm, f.ai.realm)
+      return f.logins.filter(x => x.hostname === origin && x.httpRealm === httpRealm)
+    }
+    if (modernWrites) {
+      const { modifyLogin, removeLogin } = manager
+      manager.modifyLoginAsync = async (...args) => { await Promise.resolve(); modifyLogin(...args) }
+      manager.removeLoginAsync = async entry => { await Promise.resolve(); removeLogin(entry) }
+      manager.modifyLogin = manager.removeLogin = () => assert.fail('synchronous write')
+    }
+    await f.ai.save(config, 'first-key')
+    await f.ai.save(config, 'replacement-key')
+    assert.equal(f.logins.length, 3)
+    await f.ai.request(f.win, '/api/chat', { message: 'Explain' })
+    assert.equal(f.requests[0].headers.Authorization, 'Bearer replacement-key')
+    assert.doesNotMatch(JSON.stringify([...f.prefs]), /first-key|replacement-key/)
+    await f.ai.forgetKey()
+    assert.deepEqual(f.logins, [other, account])
+    assert.equal(await f.ai.key(''), '')
+    assert.equal(await f.ai.key(config.base), '')
+  }
+})
+
+test('a failed or superseded asynchronous key lookup cannot send content or fall back to sync', async () => {
+  const f = fixture(), manager = f.ctx.Services.logins
+  const config = { mode: 'api', base: 'https://provider.example/v1', model: 'reader' }
+  await f.ai.save(config, 'saved-key')
+  manager.findLogins = () => assert.fail('unexpected fallback')
+  manager.searchLoginsAsync = async () => { throw new Error('locked') }
+  await assert.rejects(f.ai.save(config, 'unsafe-replacement'), /locked/)
+  await assert.rejects(f.ai.forgetKey(), /locked/)
+  assert.equal(f.logins[0].password, 'saved-key')
+  for (const action of ['abort', 'switch']) {
+    let finish
+    manager.searchLoginsAsync = () => new Promise(resolve => { finish = resolve })
+    const controller = new AbortController()
+    const pending = f.ai.request(f.win, '/api/chat', { message: 'Private' }, controller.signal)
+    if (action === 'abort') controller.abort()
+    else await f.ai.save({ mode: 'none' })
+    finish(f.logins)
+    await assert.rejects(pending, /已改变或请求已取消/)
+  }
+  assert.equal(f.requests.length, 0)
 })

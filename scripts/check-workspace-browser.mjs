@@ -346,6 +346,7 @@ try {
   await page.evaluate(() => { window.fetch = __plainFetch })
   await page.getByRole('button', { name: '发送', exact: true }).click()
   await page.waitForFunction(() => !PaperMindSidebar.sessionFor(__paper).busy)
+  assert.equal(await page.evaluate(() => PaperMindWorkspace.state(PaperMindSidebar.sessionFor(__paper)).streamTimer), null)
   assert.equal(await partial.count(), 0)
   assert.equal(await promptBox.inputValue(), '')
   // Readers with another translation add-on can hide the popup's translate button.

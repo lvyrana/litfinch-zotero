@@ -118,6 +118,32 @@ var PaperMind = {
     Zotero.debug('[papermind] ' + msg)
   },
 
+  // Zotero 11 keeps a throwing findLogins stub. Match the complete base URL
+  // (including any API path) and the existing realm on every host version.
+  async findCredentials(base, realm) {
+    if (!base || !realm) return []
+    const manager = Services.logins
+    if (manager.searchLoginsAsync) return manager.searchLoginsAsync({ origin: base, httpRealm: realm })
+    return manager.findLogins(base, null, realm)
+  },
+
+  async saveCredential(base, realm, user, password) {
+    if (!base || !realm) throw new Error('服务地址无效，请重新设置连接。')
+    const LoginInfo = new Components.Constructor('@mozilla.org/login-manager/loginInfo;1', Components.interfaces.nsILoginInfo, 'init')
+    const entry = new LoginInfo(base, null, realm, user, password, '', '')
+    const [old] = await this.findCredentials(base, realm)
+    const manager = Services.logins
+    if (!old) return manager.addLoginAsync(entry)
+    if (manager.modifyLoginAsync) return manager.modifyLoginAsync(old, entry)
+    return manager.modifyLogin(old, entry)
+  },
+
+  async removeCredential(entry) {
+    const manager = Services.logins
+    if (manager.removeLoginAsync) return manager.removeLoginAsync(entry)
+    return manager.removeLogin(entry)
+  },
+
   getBaseURL() {
     let v = ''
     try { v = Zotero.Prefs.get(this.PREF_BASE, true) } catch (e) { /* unset */ }
@@ -299,6 +325,7 @@ var PaperMind = {
       return false
     }
 
+    await this.account?.load?.(parsed.base)
     Zotero.Prefs.set(this.PREF_BASE, parsed.base, true)
     Zotero.Prefs.set(this.PREF_UID, parsed.uid, true)
     Zotero.Prefs.set(this.LEGACY_PREF_USERNAME, '', true)
@@ -405,8 +432,7 @@ var PaperMind = {
       this.sidebar?.focusPane(win)
       return
     }
-    const pane = Zotero.getActiveZoteroPane()
-    let item = pane.getSelectedItems()[0]
+    let item = win.ZoteroPane?.getSelectedItems()?.[0]
     if (!item) {
       Services.prompt.alert(win, '研雀', '请先选中一条文献。')
       return
@@ -635,7 +661,11 @@ var PaperMind = {
 function install() {}
 
 async function startup({ rootURI, version }) {
+  // Disabling and re-enabling can reuse the same bootstrap scope. Only the
+  // current activation may finish async initialization or register controls.
+  const activation = PaperMind.activation = {}
   await Zotero.initializationPromise
+  if (activation !== PaperMind.activation) return
   PaperMind.version = version
   PaperMind.migrateLegacyConfig()
   const win = Zotero.getMainWindow()
@@ -645,15 +675,30 @@ async function startup({ rootURI, version }) {
 }
 
 async function startReader(rootURI, win) {
+  const activation = PaperMind.activation
   try {
     const scope = { Zotero, Services, PaperMind, Components, ChromeUtils, URL: win.URL }
     // Privileged Firefox globals are used only for local reading records.
     if (typeof IOUtils === 'undefined') Components.utils.importGlobalProperties(['IOUtils', 'PathUtils'])
     scope.IOUtils = IOUtils
     scope.PathUtils = PathUtils
-    Services.scriptloader.loadSubScript(rootURI + 'account.js', scope)
+    const load = file => {
+      const loader = Services.scriptloader
+      if (loader.loadSubScriptWithOptions) {
+        loader.loadSubScriptWithOptions(rootURI + file, { target: scope, allowUnsafeURL: true })
+      } else loader.loadSubScript(rootURI + file, scope)
+    }
+    load('account.js')
+    // Resolve the data owner before a sidebar or the local search can read files.
     PaperMind.account = scope.PaperMindAccount
-    Services.scriptloader.loadSubScript(rootURI + 'ai.js', scope)
+    try { await PaperMind.account.load() }
+    catch {
+      if (activation === PaperMind.activation) Services.prompt.alert(win, '研雀',
+        '无法读取原有登录记录，阅读台暂未打开。本地记录已保留，请检查 Zotero 密码管理器后重新启用研雀。')
+      return
+    }
+    if (activation !== PaperMind.activation) return
+    load('ai.js')
     PaperMind.ai = scope.PaperMindAI
     if (!PaperMind.isValidUid(Zotero.Prefs.get(PaperMind.PREF_UID, true))) {
       Zotero.Prefs.set(PaperMind.PREF_UID, win.crypto.randomUUID(), true)
@@ -661,29 +706,33 @@ async function startReader(rootURI, win) {
       Zotero.Prefs.set(PaperMind.PREF_CONFIG_VERSION, PaperMind.CONFIG_VERSION, true)
       Zotero.Prefs.set(PaperMind.PREF_LOCAL_ONLY, true, true)
     }
-    Services.scriptloader.loadSubScript(rootURI + 'sidebar.js', scope)
-    Services.scriptloader.loadSubScript(rootURI + 'reader-context.js', scope)
-    Services.scriptloader.loadSubScript(rootURI + 'workspace.js', scope)
+    load('sidebar.js')
+    load('reader-context.js')
+    load('workspace.js')
     PaperMind.sidebar = scope.PaperMindSidebar
     scope.PaperMindWorkspace.install(PaperMind.sidebar)
     PaperMind.sidebar.workspace = scope.PaperMindWorkspace
     PaperMind.sidebar.init(rootURI)
     try {
-      Services.scriptloader.loadSubScript(rootURI + 'memory.js', scope)
+      load('memory.js')
       PaperMind.memory = scope.PaperMindMemory
       PaperMind.memory.workspace = scope.PaperMindWorkspace
       await PaperMind.memory.start()
     } catch (error) { PaperMind.log('local reading search setup failed: ' + error.message) }
+    if (activation !== PaperMind.activation) return
     // List the plugin in Zotero's Settings window next to other plugins.
     Zotero.LitFinchPrefs = { render: root => scope.PaperMindWorkspace.renderPreferences(root) }
     try {
-      PaperMind.prefPaneID = await Zotero.PreferencePanes?.register({ pluginID: 'papermind-connector@papermind.local',
+      const id = await Zotero.PreferencePanes?.register({ pluginID: PaperMind.pluginID,
         src: rootURI + 'prefs.xhtml', scripts: [rootURI + 'prefs.js'], label: '研雀', image: rootURI + 'icon.svg' })
+      if (activation === PaperMind.activation) PaperMind.prefPaneID = id
+      else if (id) Zotero.PreferencePanes.unregister(id)
     } catch (error) { PaperMind.log('settings pane registration failed: ' + error) }
   } catch (error) {
     // A sidebar registration failure must not remove the existing web entry.
     PaperMind.log('sidebar initialization failed: ' + error)
   }
+  if (activation !== PaperMind.activation) return
   for (const win of Zotero.getMainWindows()) {
     PaperMind.addToWindow(win)
   }
@@ -696,7 +745,7 @@ async function onMainWindowLoad({ window }) {
     await startReader(rootURI, window)
     if (Zotero.getMainWindows().includes(window)) return
   }
-  PaperMind.addToWindow(window)
+  if (PaperMind.sidebar) PaperMind.addToWindow(window)
 }
 
 function onMainWindowUnload({ window }) {
@@ -704,6 +753,7 @@ function onMainWindowUnload({ window }) {
 }
 
 function shutdown() {
+  PaperMind.activation = null
   delete PaperMind.pendingRoot
   const closing = PaperMind.memory?.shutdown().catch(() => PaperMind.log('local connection file cleanup failed'))
   PaperMind.account?.dispose()
@@ -715,6 +765,8 @@ function shutdown() {
       PaperMind.removeFromWindow(win)
     }
   }
+  PaperMind.account = PaperMind.ai = PaperMind.memory = PaperMind.sidebar = null
+  delete PaperMind.prefPaneID
   return closing
 }
 

@@ -400,3 +400,42 @@ test('deleted, read-only and non-editable attachments are refused before saving'
     assert.equal(f.saved.length, 0)
   }
 })
+
+test('Zotero 11 selects the current library and never substitutes it for a reader or an unloaded tab', () => {
+  const f = fixture()
+  const tabs = { selectedID: 'library-2', selectedIsLibrary: true, selectedType: 'library' }
+  const win = { Zotero_Tabs: tabs, ZoteroPane: { getSelectedItems: () => [f.paper] } }
+  assert.equal(f.sidebar.activeItem(win), f.paper)
+  tabs.selectedType = 'library-unloaded'
+  assert.equal(f.sidebar.activeItem(win), null)
+  Object.assign(tabs, { selectedID: 'reader-2', selectedIsLibrary: false, selectedType: 'reader' })
+  assert.equal(f.sidebar.activeItem(win), null)
+  f.Zotero.Reader.getByTabID = () => ({ itemID: 13 })
+  assert.equal(f.sidebar.activeItem(win), f.attachment)
+})
+
+test('duplicate readers share cards but keep live selections through a window transfer', async () => {
+  const f = fixture()
+  const main = { Zotero_Tabs: { selectedID: 'a', selectedIsLibrary: false } }
+  const second = { Zotero_Tabs: { selectedID: 'b', selectedIsLibrary: false } }
+  const readers = { a: { tabID: 'a', _window: main }, b: { tabID: 'b', _window: second } }
+  f.Zotero.getMainWindow = () => main
+  f.Zotero.Reader.getByTabID = id => readers[id]
+  const excerpt = f.session.source
+  f.sidebar.setSource(f.session, second, excerpt, readers.b)
+  assert.equal(f.sidebar.readerWindow(readers.b), second)
+  assert.equal(f.sidebar.sourceFor(f.session, main), null)
+  assert.equal(f.sidebar.sourceFor(f.session, second), excerpt)
+  f.Zotero.Items.getByLibraryAndKey = () => f.attachment
+  let owner
+  f.Zotero.Reader.open = async (id, location, options) => { owner = options.window }
+  await f.sidebar.openSource(excerpt, f.session, second)
+  assert.equal(owner, second)
+  readers.c = Object.assign(readers.b, { tabID: 'c', _window: main })
+  delete readers.b
+  main.Zotero_Tabs.selectedID = 'c'
+  assert.equal(f.sidebar.readerWindow(readers.c), main)
+  assert.equal(f.sidebar.sourceFor(f.session, main), excerpt)
+  f.sidebar.setSource(f.session, main, null)
+  assert.equal(f.sidebar.sourceFor(f.session, main), null)
+})

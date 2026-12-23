@@ -32,6 +32,7 @@ function fixture() {
   vm.createContext(sandbox)
   for (const file of ['bootstrap.js', 'account.js']) vm.runInContext(fs.readFileSync(new URL(file, import.meta.url), 'utf8'), sandbox)
   const pm = sandbox.PaperMind, account = sandbox.PaperMindAccount
+  account.cached.set(BASE, null) // Initial empty profile after startup
   pm.account = account
   return { pm, account, prefs, logins, loginLookups, requests, urls, timers, win, setHandler: fn => { handler = fn },
     device: () => ({ secret: 's'.repeat(40), user_code: 'ABCDEF123456', expires_in: 600,
@@ -51,6 +52,7 @@ test('device login stores the session in Login Manager, not prefs or browser URL
   assert.equal(f.pm.requestHeaders({ Authorization: 'forged' }).Authorization, 'Bearer ' + LOGIN.token)
   assert.equal(f.pm.buildReadingUrl(BASE, 7, UID), BASE + '/paper/7?library=1')
   f.account.cached.clear()
+  await f.account.load()
   assert.equal(f.account.record().account.id, ACCOUNT)
   assert.ok(f.requests.every(x => x.options.credentials === 'omit'))
 })
@@ -132,4 +134,17 @@ test('empty base URL never queries or mutates Login Manager with a wildcard orig
   assert.equal(f.loginLookups.length, 0)
   assert.equal(f.logins.length, 1)
   assert.equal(f.requests.length, 0)
+})
+
+test('a returning account resolves its existing data owner before any synchronous identity reads', async () => {
+  const f = fixture()
+  f.prefs.set(f.pm.PREF_UID, '33333333-3333-4333-8333-333333333333')
+  f.account.cached.clear()
+  f.logins.push({ hostname: BASE, realm: f.account.realm, password: JSON.stringify(LOGIN) })
+  assert.throws(() => f.pm.getUid(), /尚未载入/)
+  await f.account.load()
+  assert.equal(f.pm.getUid(), UID)
+  assert.equal(f.pm.connectionSnapshot().token, LOGIN.token)
+  assert.deepEqual(f.loginLookups, [{ base: BASE, realm: f.account.realm }])
+  assert.throws(() => f.account.record('https://another.example'), /尚未载入/)
 })

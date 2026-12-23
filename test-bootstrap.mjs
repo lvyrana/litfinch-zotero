@@ -244,3 +244,76 @@ test('when startup precedes the first main window, initialize the reader once on
   await f.ctx.onMainWindowLoad({ window: {} })
   assert.deepEqual(calls, [['resource://test/', first]])
 })
+
+test('update offered to 7–11 keeps the same ID, with earlier and later hosts excluded', () => {
+  const manifest = JSON.parse(fs.readFileSync(new URL('./manifest.json', import.meta.url)))
+  const host = manifest.applications.zotero
+  const f = releaseFixture('0.10.5')
+  const offer = f.release(manifest.version)
+  offer.applications.zotero = host
+  assert.equal(host.id, f.installed.id)
+  for (const major of [6, 7, 8, 9, 10, 11, 12]) {
+    f.ctx.Zotero.version = major + '.0.1'
+    assert.equal(f.plugin.releaseInfo(f.updates).available, major >= 7 && major <= 11)
+  }
+})
+
+test('preference defaults run without a document and the pane mounts only once', () => {
+  const script = fs.readFileSync(new URL('./prefs.js', import.meta.url), 'utf8')
+  vm.runInNewContext(script, {})
+  let rendered = 0
+  const root = { dataset: {} }
+  const context = vm.createContext({ document: { getElementById: () => root },
+    Zotero: { LitFinchPrefs: { render: node => { assert.equal(node, root); rendered++ } } } })
+  vm.runInContext(script, context)
+  vm.runInContext(script, context)
+  assert.equal(rendered, 1)
+})
+
+test('reader waits for login identity before it can access local records, including at shutdown', async () => {
+  for (const stop of [false, true]) {
+    const { ctx, plugin } = releaseFixture()
+    let finish
+    const files = [], alerts = []
+    Object.assign(ctx, { Components: {}, IOUtils: {}, PathUtils: {} })
+    Object.assign(ctx.Zotero, { getMainWindows: () => [] })
+    ctx.Services.prompt = { alert: (...args) => alerts.push(args) }
+    const load = (url, scope) => {
+      files.push(url)
+      scope.PaperMindAccount = { load: () => new Promise((resolve, reject) => {
+        finish = () => stop ? resolve() : reject(new Error('locked'))
+      }), dispose() {} }
+    }
+    ctx.Services.scriptloader = stop ? { loadSubScript: load } : {
+      loadSubScriptWithOptions(url, options) {
+        assert.equal(options.allowUnsafeURL, true)
+        load(url, options.target)
+      },
+    }
+    const starting = ctx.startReader('resource://test/', { URL })
+    assert.deepEqual(files, ['resource://test/account.js'])
+    if (stop) ctx.shutdown()
+    finish()
+    await starting
+    assert.deepEqual(files, ['resource://test/account.js'])
+    assert.ok(!plugin.sidebar)
+    assert.equal(alerts.length, stop ? 0 : 1)
+  }
+})
+
+test('a new activation in the same bootstrap scope supersedes a pending startup', async () => {
+  const { ctx, plugin } = releaseFixture()
+  const win = {}, started = []
+  plugin.migrateLegacyConfig = () => {}
+  ctx.Zotero.getMainWindow = () => win
+  ctx.Zotero.getMainWindows = () => []
+  ctx.startReader = async root => started.push(root)
+  let ready
+  ctx.Zotero.initializationPromise = new Promise(resolve => { ready = resolve })
+  const old = ctx.startup({ rootURI: 'stale/', version: '0.10.6' })
+  ctx.shutdown()
+  const active = ctx.startup({ rootURI: 'current/', version: '0.10.6' })
+  ready()
+  await Promise.all([old, active])
+  assert.deepEqual(started, ['current/'])
+})
