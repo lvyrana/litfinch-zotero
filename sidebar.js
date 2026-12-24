@@ -218,6 +218,8 @@ var PaperMindSidebar = {
   },
 
   destroy() {
+    // Cancelling refreshes active views. Detach them before the account can be read again.
+    this.views.clear()
     for (const state of this.translations.values()) state.close()
     for (const session of this.sessions.values()) this.cancel(session)
     if (this.paneID) Zotero.ItemPaneManager.unregisterSection(this.paneID)
@@ -236,7 +238,6 @@ var PaperMindSidebar = {
     }
     if (this.observerID !== undefined) Zotero.Notifier?.unregisterObserver(this.observerID)
     for (const win of this.windows.keys()) this.removeFromWindow(win)
-    this.views.clear()
     this.sessions.clear()
   },
 

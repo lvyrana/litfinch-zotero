@@ -623,6 +623,18 @@ var PaperMind = {
     }
   },
 
+  // 0.10.6 can leave its controls behind when an open reading refreshes after account disposal.
+  removePreviousUI(win) {
+    const panel = win.document.getElementById('papermind-panel')
+    const toggle = win.document.getElementById('papermind-toggle')
+    if (!panel || toggle?.getAttribute('aria-controls') !== panel.id) return
+    // Closing the previous view stops its selection handler and polling from rendering.
+    if (toggle.getAttribute('aria-expanded') === 'true') toggle.click()
+    panel.remove()
+    toggle.remove()
+    this.removeFromWindow(win)
+  },
+
   removeFromWindow(win) {
     if (this.itemTask?.win === win) {
       this.itemTask.controller.abort()
@@ -695,6 +707,9 @@ async function startReader(rootURI, win) {
     PaperMind.sidebar = scope.PaperMindSidebar
     scope.PaperMindWorkspace.install(PaperMind.sidebar)
     PaperMind.sidebar.workspace = scope.PaperMindWorkspace
+    if (Zotero.LitFinchPrefs) {
+      for (const main of Zotero.getMainWindows()) PaperMind.removePreviousUI(main)
+    }
     PaperMind.sidebar.init(rootURI)
     try {
       load('memory.js')

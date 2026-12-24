@@ -64,6 +64,59 @@ test('registers a native section and removes it on shutdown', () => {
   assert.equal(f.sidebar.sessions.size, 0)
 })
 
+test('shutdown with an open reading and a configured site aborts work without rendering disposed account data', () => {
+  const { sidebar, paper, context, prefs, Zotero } = fixture()
+  const plugin = context.PaperMind
+  const site = 'https://site.example.test'
+  prefs.set(plugin.PREF_BASE, site)
+  prefs.set(plugin.PREF_WEB_ENTRY, true)
+  vm.runInContext(fs.readFileSync(new URL('account.js', import.meta.url), 'utf8'), context)
+  plugin.account = context.PaperMindAccount
+  plugin.account.cached.set(site, null)
+  plugin.sidebar = sidebar
+  Zotero.LitFinchPrefs = {}
+  const session = sidebar.sessionFor(paper)
+  const controller = session.controller = new AbortController()
+  sidebar.views.set({ isConnected: true }, { item: paper, session })
+  let rendered = 0
+  sidebar.render = (body, item) => { rendered++; sidebar.sessionFor(item) }
+  context.shutdown()
+  assert.equal(rendered, 0)
+  assert.equal(controller.signal.aborted, true)
+  assert.equal(sidebar.views.size + sidebar.sessions.size + context.PaperMindAccount.cached.size, 0)
+  assert.equal(Zotero.LitFinchPrefs, undefined)
+  assert.equal(prefs.get(plugin.PREF_BASE), site)
+  assert.equal(prefs.get(plugin.PREF_WEB_ENTRY), true)
+})
+
+test('a hot upgrade closes and removes only the previous LitFinch controls', () => {
+  for (const expanded of [true, false]) {
+    const { context, sidebar } = fixture()
+    const plugin = context.PaperMind
+    plugin.sidebar = sidebar
+    const controls = new Map()
+    const add = id => {
+      const node = { id, remove: () => controls.delete(id) }
+      controls.set(id, node)
+      return node
+    }
+    const win = { document: { getElementById: id => controls.get(id), querySelector: () => null } }
+    const panel = add('papermind-panel'), toggle = add('papermind-toggle')
+    let open = expanded
+    toggle.getAttribute = name => name === 'aria-controls' ? panel.id : String(open)
+    toggle.click = () => { open = !open }
+    add('papermind-shell-style')
+    add(plugin.MENU_ID)
+    add(plugin.TOOLS_ID)
+    add('other-plugin')
+    plugin.removePreviousUI(win)
+    assert.equal(open, false)
+    assert.deepEqual([...controls.keys()], ['other-plugin'])
+    plugin.removePreviousUI(win)
+    assert.deepEqual([...controls.keys()], ['other-plugin'])
+  }
+})
+
 test('shutdown preserves other plugins with Zotero 9.0.6 inverted unregister filter', () => {
   for (const hasPluginCleanup of [true, false]) {
     const f = fixture()
