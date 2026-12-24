@@ -13,8 +13,7 @@ var PaperMind = {
   repository: 'https://github.com/lvyrana/litfinch-zotero',
   pluginID: 'papermind-connector@papermind.local',
 
-  // The release workflow publishes one stable XPI. Never use the feed as an
-  // arbitrary install URL, or treat a newer local build as an available update.
+  // Use the release feed for status only. Zotero handles downloads and installation.
   releaseInfo(data) {
     const entries = data?.addons?.[this.pluginID]?.updates
     const entry = Array.isArray(entries) && entries.length === 1 && entries[0]
@@ -27,7 +26,7 @@ var PaperMind = {
     const compatible = Services.vc.compare(Zotero.version, app.strict_min_version) >= 0
       && Services.vc.compare(Zotero.version, app.strict_max_version) <= 0
     const order = Services.vc.compare(version, this.version)
-    return { version, compatible, order, available: compatible && order > 0, data }
+    return { version, compatible, order, available: compatible && order > 0 }
   },
 
   async checkRelease(win) {
@@ -76,28 +75,12 @@ var PaperMind = {
     return this.checking
   },
 
-  async installRelease(offer) {
-    const { available, version, data } = this.releaseInfo(offer.data)
-    if (!available || version !== offer.version || this.installing) throw new Error('请重新检查更新')
-    const AddonManager = this.addonManager()
-    this.installing = true
-    try {
-      const current = await AddonManager.getAddonByID(this.pluginID)
-      if (current?.version !== this.version) throw new Error('本机版本已更改')
-      const entry = data.addons[this.pluginID].updates[0]
-      const install = await AddonManager.getInstallForURL(entry.update_link, { hash: entry.update_hash })
-      // Gecko verifies the digest. Reject an unexpected identity before applying it.
-      const valid = pkg => pkg?.id === this.pluginID && pkg.version === version && pkg.isCompatible !== false
-      install.addListener({
-        onDownloadEnded(item) {
-          if (valid(item.addon)) return true
-          item.cancel()
-          return false
-        },
-      })
-      await install.install()
-      if (!valid(await AddonManager.getAddonByID(this.pluginID))) throw new Error('未确认安装结果')
-    } finally { this.installing = false }
+  openPluginManager(win) {
+    // The Tools → Plugins command handles the different Zotero 7–10 and 11 windows.
+    const menu = win?.document?.getElementById('menu_addons')
+      || Zotero.getMainWindow()?.document.getElementById('menu_addons')
+    if (!menu || menu.disabled) throw new Error('插件管理器不可用')
+    menu.doCommand()
   },
 
   MENU_ID: 'papermind-open-menuitem',

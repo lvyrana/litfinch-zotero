@@ -507,7 +507,7 @@ try {
   await page.evaluate(() => {
     window.__opened = []
     Zotero.launchURL = url => __opened.push(url)
-    window.__checks = window.__installs = 0
+    window.__checks = window.__managerCommands = 0
     PaperMind.checkRelease = async () => {
       ++__checks
       if (__checks === 1) throw new Error('offline')
@@ -515,7 +515,10 @@ try {
       if (__checks === 3) return { version: PaperMind.version, order: 0 }
       return { version: '1.0.0', order: 1, available: true }
     }
-    PaperMind.installRelease = async () => { ++__installs }
+    const menu = document.createElement('div')
+    menu.id = 'menu_addons'
+    menu.doCommand = () => { ++__managerCommands }
+    document.body.appendChild(menu)
   })
   const check = prefs.getByRole('button', { name: '检查更新', exact: true })
   const release = prefs.locator('.pmw-release')
@@ -523,12 +526,16 @@ try {
   assert.equal(await check.textContent(), '')
   assert.equal(await check.getAttribute('title'), '检查更新')
   await check.locator('svg[aria-hidden=true]').waitFor()
+  const manage = prefs.getByRole('button', { name: '在 Zotero 中更新', exact: true })
   await check.click()
   await prefs.getByText(/检查失败/).waitFor()
   assert.equal(await release.locator('svg').count(), 0)
+  await manage.click()
+  assert.equal(await page.evaluate(() => __managerCommands), 1)
   await check.click()
   await prefs.getByText('当前版本高于最新稳定版 v0.10.4').waitFor()
   assert.equal(await release.innerText(), '试用版')
+  assert.equal(await manage.count(), 0)
   assert.equal(await release.locator('svg').count(), 0)
   assert.equal(await prefs.locator('.pmw-models').evaluate(el =>
     el.querySelector('h3').getBoundingClientRect().left === el.querySelector('.pmw-intro').getBoundingClientRect().left), true)
@@ -576,17 +583,30 @@ try {
   await prefs.getByText('最新', { exact:true }).waitFor()
   await release.locator('svg[aria-hidden=true]').waitFor()
   assert.equal(await release.getAttribute('data-state'), 'latest')
+  assert.equal(await manage.count(), 0)
   assert.equal(await release.evaluate(el => el.closest('.pmw-settings').scrollWidth <= el.closest('.pmw-settings').clientWidth), true)
   await prefs.evaluate(node => { node.style.width = '550px' })
   await prefs.locator('.pmw-brand').screenshot({ path: join(artifacts, 'settings-header-latest.png') })
   await prefs.evaluate(node => { node.style.width = '282px' })
   await check.click()
-  await prefs.getByText('更新至 v1.0.0').waitFor()
+  await prefs.getByText('新版 v1.0.0').waitFor()
   assert.equal(await release.locator('svg').count(), 0)
-  assert.equal(await page.evaluate(() => __installs), 0)
-  await prefs.getByText('更新至 v1.0.0').click()
-  await prefs.getByText(/已更新。/).waitFor()
-  assert.equal(await page.evaluate(() => __installs), 1)
+  assert.equal(await page.evaluate(() => __managerCommands), 1)
+  const settings = prefs.locator('.pmw-settings')
+  assert.equal(await settings.evaluate(el => el.scrollWidth <= el.clientWidth), true)
+  await prefs.locator('.pmw-prefs').screenshot({ path: join(artifacts, 'settings-update-narrow.png') })
+  await prefs.evaluate(node => { node.style.width = '550px' })
+  await prefs.locator('.pmw-prefs').screenshot({ path: join(artifacts, 'settings-update.png') })
+  await manage.click()
+  assert.equal(await page.evaluate(() => __managerCommands), 2)
+  assert.equal(await prefs.locator('.pmw-version').innerText(), 'v' + manifest.version)
+  assert.match(await prefs.locator('.pmw-update').innerText(), /齿轮菜单.*检查更新/)
+  assert.doesNotMatch(await settings.innerText(), /已更新|更新中|更新至/)
+  await page.locator('#menu_addons').evaluate(el => el.remove())
+  await manage.click()
+  await prefs.getByText(/请打开 Zotero 的「工具 → 插件」/).waitFor()
+  assert.equal(await page.evaluate(() => __managerCommands), 2)
+  assert.equal(await check.isEnabled(), true)
   const feedback = prefs.locator('.pmw-about').getByRole('group', { name: '帮助改进 LitFinch' })
   assert.deepEqual(await feedback.locator('button').allTextContents(), ['功能建议', '反馈问题'])
   assert.equal(await prefs.locator('.pmw-suggest').count(), 0)
@@ -601,5 +621,5 @@ try {
   assert.equal(await page.locator('#papermind-panel').count(), 0)
   assert.deepEqual(errors, [])
   await assertPersonalTransport(page)
-  console.log(JSON.stringify({ ok: true, nativeZotero: false, artifacts, checks: ['timeline','dictation-focus','start-hint','missing-abstract','missing-pdf','no-automatic-request','narrow-dark-layout','retry-from-start','local-pdf-context','page-follow','selection','guide','cards','board-note','quiz','chat','storage-reload','abstract-card-source','fixed-composer','safe-text','inline-edit','menu-state','list-markdown','translate-toggle','streaming','interrupted-stream','coverage','card-translation','settings-pane','cleanup'] }))
+  console.log(JSON.stringify({ ok: true, nativeZotero: false, artifacts, checks: ['timeline','dictation-focus','start-hint','missing-abstract','missing-pdf','no-automatic-request','narrow-dark-layout','retry-from-start','local-pdf-context','page-follow','selection','guide','cards','board-note','quiz','chat','storage-reload','abstract-card-source','fixed-composer','safe-text','inline-edit','menu-state','list-markdown','translate-toggle','streaming','interrupted-stream','coverage','card-translation','settings-pane','native-plugin-manager','cleanup'] }))
 } finally { await browser.close() }

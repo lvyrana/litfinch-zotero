@@ -12,7 +12,7 @@ All reading records stay local; AI connects directly to your personal API or loc
 > **UI Language Note:** The plugin interface and default AI prompts are currently in Simplified Chinese (designed for Chinese-speaking researchers reading English and Chinese papers).
 
 <p>
-  <a href="https://github.com/lvyrana/litfinch-zotero/releases/latest"><img src="https://img.shields.io/badge/version-0.10.6-1E3A5F?style=flat-square" alt="Version 0.10.6"></a>
+  <a href="https://github.com/lvyrana/litfinch-zotero/releases/latest"><img src="https://img.shields.io/badge/version-0.10.7-1E3A5F?style=flat-square" alt="Version 0.10.7"></a>
   <img src="https://img.shields.io/badge/Zotero-7%E2%80%9311-2F6652?style=flat-square" alt="Zotero 7-11">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-4A5568?style=flat-square" alt="AGPL-3.0-only"></a>
   <img src="https://img.shields.io/badge/data-local--first-2F6652?style=flat-square" alt="Local-First">
@@ -83,7 +83,7 @@ Right-click one paper and choose **研雀 → 翻译标题** (title) or **研雀
 
 Open the reader with the sprout icon. The reader keeps its original ivory and green palette. Settings keep a transparent background to blend with the Zotero window and reading pane, using a raised neutral navigation card with a pine green accent line on desktop and a two-column menu in narrow sidebars. Zotero preferences and the reader share model, selection and card, Personal Agent, and reading data settings. In **阅读数据**, choose a personal library item in preferences or use the current paper in the reader. Export selected cards, discussions, quizzes or brief materials as Markdown or plain text with optional page references and card translations. Only a full JSON backup includes the unsent chat draft and can be restored. Backups are limited to 15 MB per paper. Oversized fields stop the operation with a warning. The MCP session indicator reflects real requests since access was enabled.
 
-**自动更新** controls Zotero’s automatic installation of compatible updates for LitFinch. While enabled, settings show the stable release status with a six-hour cache. Click the circular arrow to check immediately. A green circled check and **最新** indicate a match with the latest stable version. Manual installation remains available for newer compatible versions. **功能建议** in the footer opens the [feature request form](https://github.com/lvyrana/litfinch-zotero/issues/new?template=feature.yml). Bug reports use a separate link. Submitting a form on GitHub is voluntary and public.
+**自动更新** controls Zotero’s automatic installation of compatible updates for LitFinch. While enabled, settings show the stable release status with a six-hour cache. Click the circular arrow to check immediately. A green circled check and **最新** indicate a match with the latest stable version. When a compatible update is available or the check fails, click **在 Zotero 中更新** to open Zotero’s plugin manager. Choose **Check for Updates** in the gear menu. Manual checks also work with automatic updates off. **功能建议** in the footer opens the [feature request form](https://github.com/lvyrana/litfinch-zotero/issues/new?template=feature.yml). Bug reports use a separate link. Submitting a form on GitHub is voluntary and public.
 
 ## Finding past questions and reading notes
 
@@ -107,6 +107,10 @@ Open **Settings** in the LitFinch reading pane, or go to **Zotero → Settings �
 **Gemini** — On Google's official OpenAI-compatible endpoint, both model pickers flag known restrictions for new users. The connection check only fetches the list. Unmarked entries may still require access. If Google rejects `gemini-2.5-flash` for new users, try `gemini-3.5-flash-lite` and save the affected setting. Translation uses the reading model when its own field is blank.
 
 ---
+
+## What changed in 0.10.7
+
+Zotero’s plugin manager handles manual updates. Reading, local search and backup restoration now look up older records the same way. Saving writes to the current filename and keeps the old file intact. Existing self-hosted menu preferences are preserved.
 
 ## What changed in 0.10.6
 

@@ -10,7 +10,7 @@
 阅读记录留在本机，AI 直连个人 API 或本机模型。
 
 <p>
-  <a href="https://github.com/lvyrana/litfinch-zotero/releases/latest"><img src="https://img.shields.io/badge/version-0.10.6-1E3A5F?style=flat-square" alt="Version 0.10.6"></a>
+  <a href="https://github.com/lvyrana/litfinch-zotero/releases/latest"><img src="https://img.shields.io/badge/version-0.10.7-1E3A5F?style=flat-square" alt="Version 0.10.7"></a>
   <img src="https://img.shields.io/badge/Zotero-7%E2%80%9311-2F6652?style=flat-square" alt="Zotero 7-11">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-4A5568?style=flat-square" alt="AGPL-3.0-only"></a>
   <img src="https://img.shields.io/badge/data-local--first-2F6652?style=flat-square" alt="Local-First">
@@ -101,7 +101,7 @@
 点击 Zotero 右上角的小苗图标打开阅读台。阅读台沿用原来的米白底和绿色按钮。设置页背景透明以融入 Zotero 窗口和阅读台底色，左侧导航以浅色浮卡配合松绿细线标示当前分区，窄侧栏内导航排成两列。阅读台「设置」和 **Zotero → 设置 → 研雀** 共用「模型连接」「划词与卡片」「Personal Agent」「阅读数据」四组设置。
 
 - 「阅读数据」可在 Zotero 设置中选择个人库中已有记录的文献或当前条目。阅读台直接显示本篇。按需勾选卡片、带读与问答、自测、汇报素材，可附页码和卡片译文。导出笔记支持 Markdown 和纯文本，不含未发送草稿。换电脑或恢复记录请使用包含提问草稿的完整 JSON 备份。单篇备份上限 15 MB，过长的字段会提示并取消操作。
-- 「自动更新」显示并调整 Zotero 对研雀的自动更新设置。开启后由 Zotero 自动安装较新且兼容的稳定版。打开设置时刷新版本状态，点击回转箭头可立即检查更新。与最新稳定版一致时显示绿色圆圈勾和「最新」。试用版较新时保留当前版本。关闭后仍可手动检查和安装。
+- 「自动更新」只调整 Zotero 对研雀的更新设置。开启后，Zotero 自动安装兼容的新版，打开研雀设置时可查看版本状态。随时可以点击回转箭头检查版本。发现兼容的新版或检查失败时，点击「在 Zotero 中更新」，再从插件管理器的齿轮菜单选择「检查更新」。关闭自动更新后仍可手动检查。
 - 页底「功能建议」直接打开 [GitHub 功能建议表单](https://github.com/lvyrana/litfinch-zotero/issues/new?template=feature.yml)。底部另有项目主页、使用文档和问题反馈。表单由使用者自行填写并公开提交。
 
 ## 查找以前读过的论文和提问
@@ -134,6 +134,10 @@
 **Gemini**　使用 Google 官方兼容地址 `https://generativelanguage.googleapis.com/v1beta/openai` 时，精读和翻译列表会标出已知的新用户限制。检查连接仅获取模型列表，未标注的模型也可能需要额外权限。如果 Google 提示新用户无法使用 `gemini-2.5-flash`，可将对应模型换成 `gemini-3.5-flash-lite` 并保存。翻译留空时沿用精读模型。
 
 ---
+
+## 0.10.7 更新内容
+
+手动更新由 Zotero 插件管理器完成。阅读台、查记录和恢复备份共用同一套文件查找规则。升级后可以继续查看旧卡片和对话，保存时写入新文件，旧文件保留。之前启用的自建服务入口继续可用。
 
 ## 0.10.6 更新内容
 

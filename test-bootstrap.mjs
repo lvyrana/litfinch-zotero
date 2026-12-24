@@ -95,23 +95,7 @@ test('opens Zotero imports explicitly as saved library papers', () => {
 function releaseFixture(version = '0.10.5pre5') {
   const installed = { id: PaperMind.pluginID, version }
   const updates = { addons: { [installed.id]: { updates: [] } } }
-  const received = []
-  const clients = {
-    getAddonByID: async id => id === installed.id ? installed : null,
-    getInstallForURL: async (url, { hash }) => {
-      received.push({ url, hash })
-      const item = {
-        addon: clients.download,
-        addListener(listener) { item.listener = listener },
-        cancel() { clients.cancelled = true },
-        async install() {
-          if (!item.listener.onDownloadEnded(item)) throw new Error('cancelled')
-          Object.assign(installed, item.addon)
-        },
-      }
-      return item
-    },
-  }
+  const clients = { getAddonByID: async id => id === installed.id ? installed : null }
   const ctx = vm.createContext({
     Services: { vc: { compare: (a, b) => a.localeCompare(b.replace('*', '999'), 'en', {numeric:true}) } },
     ChromeUtils: { importESModule: () => ({ AddonManager: clients }) },
@@ -121,14 +105,13 @@ function releaseFixture(version = '0.10.5pre5') {
   const plugin = ctx.PaperMind
   plugin.version = version
   const release = next => {
-    clients.download = { id: installed.id, version: next, isCompatible: true }
     const entry = { version: next, update_hash: 'sha256:' + 'a'.repeat(64),
       update_link: plugin.repository + '/releases/download/v' + next + '/papermind-connector.xpi',
       applications: { zotero: { strict_min_version: '6.999', strict_max_version: '10.*' } } }
     updates.addons[installed.id].updates = [entry]
     return entry
   }
-  return { installed, clients, received, release, updates, plugin, ctx }
+  return { installed, clients, release, updates, plugin, ctx }
 }
 
 test('automatic updates respect Zotero settings and only change this plugin on explicit action', async () => {
@@ -157,7 +140,6 @@ test('automatic updates respect Zotero settings and only change this plugin on e
   assert.equal(f.installed.applyBackgroundUpdates, 2)
   f.installed.version = '2.0.0'
   await assert.rejects(f.plugin.autoUpdates(true), /无法读取/)
-  assert.equal(f.received.length, 0)
 })
 
 test('settings share an in-flight update check, cache success and allow an immediate manual retry', async () => {
@@ -188,8 +170,6 @@ test('manual check uses the published manifest without credentials and does not 
   } })
   assert.equal(offer.available, false)
   assert.ok(offer.order < 0)
-  await assert.rejects(f.plugin.installRelease(offer))
-  assert.deepEqual(f.received, [])
   f.plugin.version = '0.10.4'
   assert.equal(f.plugin.releaseInfo(f.updates).order, 0)
   const entry = f.release('0.11.0')
@@ -204,28 +184,35 @@ test('manual check uses the published manifest without credentials and does not 
   }
 })
 
-test('explicit update binds the requested release and SHA-256 to the native install', async () => {
-  const f = releaseFixture()
-  const entry = f.release('0.11.0')
-  const offer = f.plugin.releaseInfo(f.updates)
-  assert.equal(offer.available, true)
-  assert.deepEqual(f.received, [])
-  await f.plugin.installRelease(offer)
-  assert.deepEqual(f.received, [{ url: entry.update_link, hash: entry.update_hash }])
-  assert.equal(f.installed.version, '0.11.0')
-  await assert.rejects(f.plugin.installRelease(offer))
-  assert.equal(f.received.length, 1)
+test('update hints keep only version status and delegate to the host Plugins menu', () => {
+  const { plugin, release, updates, installed, ctx } = releaseFixture()
+  release('0.11.0')
+  const calls = []
+  const host = { document: { getElementById(id) {
+    assert.equal(id, 'menu_addons')
+    return { doCommand() { calls.push('plugins') } }
+  } } }
+  ctx.Zotero.getMainWindow = () => host
+  assert.deepEqual({ ...plugin.releaseInfo(updates) }, { version: '0.11.0', compatible: true, order: 1, available: true })
+  assert.deepEqual(calls, [])
+  plugin.openPluginManager(host)
+  plugin.openPluginManager({ document: { getElementById: () => null } })
+  assert.deepEqual(calls, ['plugins', 'plugins'])
+  assert.equal(installed.version, '0.10.5pre5')
+  for (const name of ['bootstrap.js', 'workspace.js']) {
+    const code = fs.readFileSync(new URL(name, import.meta.url), 'utf8')
+    assert.doesNotMatch(code, /getInstallFor(?:URL|File)|installRelease|installAddonFrom|\.findUpdates\(/)
+  }
 })
 
-test('unexpected download identity, version or compatibility cancels before installation', async () => {
-  for (const patch of [{ id: 'other' }, { version: '0.10.4' }, { isCompatible: false }]) {
-    const f = releaseFixture()
-    f.release('0.11.0')
-    Object.assign(f.clients.download, patch)
-    await assert.rejects(f.plugin.installRelease(f.plugin.releaseInfo(f.updates)))
-    assert.equal(f.clients.cancelled, true)
-    assert.equal(f.installed.version, '0.10.5pre5')
-  }
+test('an unavailable or disabled Plugins command cannot start a different update path', () => {
+  const { plugin, ctx } = releaseFixture()
+  ctx.Zotero.getMainWindow = () => null
+  assert.throws(() => plugin.openPluginManager(null), /插件管理器不可用/)
+  let clicked = false
+  const menu = { disabled: true, doCommand: () => { clicked = true } }
+  assert.throws(() => plugin.openPluginManager({ document: { getElementById: () => menu } }), /插件管理器不可用/)
+  assert.equal(clicked, false)
 })
 
 test('when startup precedes the first main window, initialize the reader once on window load', async () => {

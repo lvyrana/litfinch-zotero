@@ -100,7 +100,7 @@ var PaperMindMemory = {
   // The filename is a hash of the active account, library and item key. Match from
   // the library side so orphaned records, other identities and group libraries stay out.
   async records(identity, onlyPaper) {
-    const dir = PathUtils.join(Zotero.Profile.dir, 'papermind-reading')
+    const dir = this.workspace.recordDir
     if (!await IOUtils.exists(dir)) return []
     const paths = new Set(await IOUtils.getChildren(dir))
     if (!paths.size) return []
@@ -110,10 +110,8 @@ var PaperMindMemory = {
     const match = async paper => {
       if (!paper || paper.deleted || paper.libraryID !== libraryID || !paper.isRegularItem() || !/^[A-Z0-9]{8}$/.test(paper.key)) return
       const key = identity + '|' + paper.key
-      const pathFor = async k => PathUtils.join(dir, await this.workspace.recordName(k))
-      let path = await pathFor(key)
-      if (!paths.has(path) && key.startsWith('|')) path = await pathFor(this.workspace.legacyStoragePrefix + key)
-      if (paths.has(path)) matches.push({ paper, path })
+      const path = await this.workspace.existingRecordPath({ key }, paths)
+      if (path) matches.push({ paper, path })
     }
     for (let i = 0; i < papers.length; i += 64) {
       await Promise.all(papers.slice(i, i + 64).map(match))

@@ -1,10 +1,10 @@
 # 研雀 · LitFinch 隐私说明
 
-适用版本 0.10.6 · 更新日期 2026-12-24
+适用版本 0.10.7 · 更新日期 2026-12-25
 
 ## 检查更新与反馈
 
-「自动更新」只调整 Zotero 对研雀的更新偏好。后台更新由 Zotero 负责。开启时打开研雀设置，或主动点击「检查更新」时，研雀从 GitHub 获取公开版本清单。请求不附带阅读内容、账号或 API 密钥。GitHub 可接收 IP 等常规网络信息。自动检查在本次运行中复用六小时内的成功结果。研雀设置页不收集使用统计。
+「自动更新」只调整 Zotero 对研雀的更新偏好。点击「在 Zotero 中更新」会打开插件管理器。手动更新与后台更新的下载和安装均由 Zotero 负责。开启时打开研雀设置，或主动点击「检查更新」时，研雀从 GitHub 获取公开版本清单。请求不附带阅读内容、账号或 API 密钥。GitHub 可接收 IP 等常规网络信息。自动检查在本次运行中复用六小时内的成功结果。研雀设置页不收集使用统计。
 
 页底「功能建议」与「反馈问题」在浏览器打开 GitHub 公开表单，链接只指定模板，不附带本机版本、文献或账号信息。提交前请移除敏感信息。
 
@@ -46,8 +46,8 @@ PDF 由 Zotero 管理。卡片、带读、对话、自测、汇报和已保存�
 
 旧网站资料保留在原云端空间，可用原账号查看、导出、下载和删除。云端 JSON 用作个人档案，PDF 与图表分别下载；插件恢复入口使用本篇导出的备份文件。历史备份按原维护流程保留和轮换。访问网站会产生时间、IP 和接口路径等基础设施日志。
 
-「研雀 → 精读」始终打开本地阅读台。只有选择「导入到自建服务」并确认题名和目标，插件才向该服务发送文献信息。勾选上传 PDF 后，附件发送至自建服务或其配置的 Vercel Blob 存储。旧版域名仍用于计算本机历史文件名，查找记录时不会联系该地址。
+「研雀 → 精读」始终打开本地阅读台。只有选择「导入到自建服务」并确认题名和目标，插件才向该服务发送文献信息。勾选上传 PDF 后，附件发送至自建服务或其配置的 Vercel Blob 存储。阅读台、记录检索和备份恢复只在本机查找历史文件。旧版域名仅作为旧文件名的哈希输入，不会用作连接地址。自建服务的入口和地址取自单独保存的设置。
 
 [安全反馈](SECURITY.md) · [版本说明](RELEASE_NOTES.md) · [0.7.1 历史政策](https://github.com/lvyrana/litfinch-zotero/blob/v0.7.1/PRIVACY.md)
 
-**English summary:** Reading records stay in the user's Zotero profile (`papermind-reading/`). Personal API requests go directly to the user-configured HTTPS or local loopback OpenAI-compatible provider; no developer server is contacted by default and no external CLI subprocess is launched. Full JSON backups include the chat draft. Selective Markdown or text exports omit it. With automatic updates enabled, opening settings checks the public GitHub release manifest using a six-hour cache. Zotero manages background updates. Opening the reading pane is local, including when a server address is saved. A separate command asks for confirmation before importing to a self-hosted service. PDF upload is off by default.
+**English summary:** Reading records stay in the user's Zotero profile (`papermind-reading/`). Personal API requests go directly to the user-configured HTTPS or local loopback OpenAI-compatible provider; no developer server is contacted by default and no external CLI subprocess is launched. Full JSON backups include the chat draft. Selective Markdown or text exports omit it. With automatic updates enabled, opening settings checks the public GitHub release manifest using a six-hour cache. Zotero manages both manual and background updates. The legacy filename prefix is used only for local lookups. Opening the reading pane is local, including when a server address is saved. A separate command asks for confirmation before importing to a self-hosted service. PDF upload is off by default.

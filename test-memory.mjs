@@ -64,6 +64,26 @@ test('personal readings, legacy guide, card provenance, paired Q&A and scoped pa
   await assert.rejects(memory.query({op:'write'}))
   await assert.rejects(memory.query({op:'search',query:'   '}))
 })
+test('search shares local record selection, never creates directories and respects the configured site', async () => {
+  const { memory, PaperMind, IOUtils, files, add } = fixture()
+  const snapshot = [...files]
+  IOUtils.makeDirectory = IOUtils.writeJSON = () => assert.fail('search must stay read-only')
+  IOUtils.exists = async p => {
+    assert.equal(p, '/private/test/papermind-reading')
+    return true
+  }
+  const selected = await memory.records(memory.identity(), 'PAPER002')
+  assert.equal(selected.length, 1)
+  assert.equal(selected[0].path, await memory.workspace.existingRecordPath({ key: '|device|1|PAPER002' }, new Set(files.keys())))
+  assert.deepEqual([...files], snapshot)
+  PaperMind.getBaseURL = () => 'https://selfhost.example.test'
+  assert.equal((await memory.records(memory.identity())).length, 0)
+  add('PAPER002', { cards: [{ content: 'local only' }] }, PaperMind.getBaseURL())
+  assert.equal((await memory.records(memory.identity())).length, 1)
+  assert.equal((await memory.query({ op: 'search', query: '随访' })).total, 0)
+  assert.equal((await memory.query({ op: 'search', query: 'local only' })).total, 1)
+})
+
 test('off until authorized, no browser clients, enforce scope and revoke in-flight replies', async () => {
   const { memory, Zotero, PaperMind, files, IOUtils } = fixture()
   await memory.start()

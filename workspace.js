@@ -117,9 +117,6 @@ var PaperMindWorkspace = {
     } catch (error) { return { error: error.message } }
   },
 
-  // Legacy local-only filename prefix from v0.8-v0.10 (hashed locally only; never used for network requests).
-  legacyStoragePrefix: 'https://papermindapp.com',
-
   async recordName(key) {
     const win = Zotero.getMainWindow()
     const digest = await win.crypto.subtle.digest('SHA-256', new win.TextEncoder().encode(key))
@@ -127,18 +124,34 @@ var PaperMindWorkspace = {
     return name + '.json'
   },
 
-  async hashPath(key) {
-    const dir = PathUtils.join(Zotero.Profile.dir, 'papermind-reading')
-    await IOUtils.makeDirectory(dir, { ignoreExisting: true, permissions: 0o700 })
-    return PathUtils.join(dir, await this.recordName(key))
+  get recordDir() {
+    return PathUtils.join(Zotero.Profile.dir, 'papermind-reading')
   },
 
-  async path(session) {
-    return this.hashPath(session.key)
+  async path({ key }) {
+    return PathUtils.join(this.recordDir, await this.recordName(key))
   },
 
-  async legacyPath(session) {
-    return session.key.startsWith('|') ? this.hashPath(this.legacyStoragePrefix + session.key) : null
+  async legacyPath({ key }) {
+    if (!key.startsWith('|')) return null
+    // Before 0.10.1 the filename hash included this prefix even without a configured site.
+    const legacyStoragePrefix = 'https://papermindapp.com'
+    const name = await this.recordName(legacyStoragePrefix + key)
+    return PathUtils.join(this.recordDir, name)
+  },
+
+  // Search already has a directory listing. Reading a single paper checks the filesystem.
+  async existingRecordPath(session, paths) {
+    const exists = path => paths ? paths.has(path) : IOUtils.exists(path)
+    const current = await this.path(session)
+    if (await exists(current)) return current
+    const legacy = await this.legacyPath(session)
+    return legacy && await exists(legacy) ? legacy : null
+  },
+
+  async writeRecord(path, data) {
+    await IOUtils.makeDirectory(this.recordDir, { ignoreExisting: true, permissions: 0o700 })
+    await IOUtils.writeJSON(path, data, { tmpPath: path + '.tmp', mode: 'overwrite', permissions: 0o600 })
   },
 
   async load(session) {
@@ -147,12 +160,7 @@ var PaperMindWorkspace = {
     if (w.loading) return w.loading
     w.loading = (async () => {
       try {
-        const path = await this.path(session)
-        let sourcePath = await IOUtils.exists(path) ? path : null
-        if (!sourcePath) {
-          const legacy = await this.legacyPath(session)
-          if (legacy && await IOUtils.exists(legacy)) sourcePath = legacy
-        }
+        const sourcePath = await this.existingRecordPath(session)
         if (sourcePath) {
           const data = await IOUtils.readJSON(sourcePath)
           const texts = values => Array.isArray(values) && values.every(x => x && typeof x.content === 'string')
@@ -180,8 +188,7 @@ var PaperMindWorkspace = {
     const data = JSON.parse(JSON.stringify({ version: 1, cards: w.cards, board: w.board,
       messages: session.messages, guide: w.guide, quiz: w.quiz, draft: session.draft, boardExport: w.boardExport }))
     const task = w.writeQueue.catch(() => {}).then(async () => {
-      const path = await this.path(session)
-      await IOUtils.writeJSON(path, data, { tmpPath: path + '.tmp', mode: 'overwrite', permissions: 0o600 })
+      await this.writeRecord(await this.path(session), data)
       w.savedRevision = revision; w.storageError = ''
     })
     w.writeQueue = task
@@ -276,11 +283,10 @@ var PaperMindWorkspace = {
     if (!w.loaded || session.busy) throw new Error('请等待当前操作完成后恢复。')
     await w.writeQueue
     const path = await this.path(session)
-    const legacy = await this.legacyPath(session)
     // Keep the previous state even when the user restores the wrong revision.
-    const prior = await IOUtils.exists(path) ? path : (legacy && await IOUtils.exists(legacy) ? legacy : null)
+    const prior = await this.existingRecordPath(session)
     if (prior) await IOUtils.copy(prior, path + '.before-restore-' + Date.now() + '.json', { noOverwrite: true })
-    await IOUtils.writeJSON(path, data, { tmpPath: path + '.tmp', mode: 'overwrite', permissions: 0o600 })
+    await this.writeRecord(path, data)
     Object.assign(w, { cards: data.cards, board: data.board, guide: null, quiz: data.quiz, boardExport: null, storageError: '' })
     w.interrupted = null; w.coverage = ''; w.quizDraft = ''
     session.status = ''; session.error = ''
@@ -743,7 +749,7 @@ var PaperMindWorkspace = {
     icon.src = this.sidebar.rootURI + 'icon.svg'
     icon.alt = ''
     el('span', 'LitFinch', head)
-    const version = el('span', PaperMind.version ? 'v' + PaperMind.version : '', head, 'pmw-version')
+    el('span', PaperMind.version ? 'v' + PaperMind.version : '', head, 'pmw-version')
     const tools = el('div', null, head, 'pmw-actions')
     const autoLabel = el('label', null, tools, 'pmw-auto')
     const auto = el('input', null, autoLabel)
@@ -752,11 +758,11 @@ var PaperMindWorkspace = {
     el('span', '自动更新', autoLabel)
     const message = el('div', null, parent, 'pmw-update')
     message.setAttribute('role', 'status')
+    const instructions = '在插件管理器的齿轮菜单中选择「检查更新」。'
     const inspect = async manual => {
       if (check.disabled || !head.isConnected) return
       check.disabled = true
-      install.hidden = true
-      offer = null
+      manage.hidden = true
       message.textContent = ''
       flag.textContent = '检查中…'
       flag.dataset.state = ''
@@ -764,10 +770,9 @@ var PaperMindWorkspace = {
       try {
         const release = await PaperMind.latestRelease(win, manual)
         if (release.available) {
-          offer = release
-          install.textContent = '更新至 v' + release.version
-          install.hidden = false
-          flag.textContent = ''
+          flag.textContent = '新版 v' + release.version
+          manage.hidden = false
+          message.textContent = instructions
         } else {
           if (release.order === 0) {
             flag.dataset.state = 'latest'
@@ -782,9 +787,10 @@ var PaperMindWorkspace = {
       } catch {
         flag.textContent = '检查失败'
         flag.title = '请检查网络后重试'
+        manage.hidden = false
+        message.textContent = instructions
       } finally { check.disabled = false }
     }
-    let offer
     const check = button(tools, '', () => inspect(true))
     check.className = 'pmw-link pmw-recheck'
     this.drawSettingsIcon(check, 'M17 3v5h-5M17 8a7.2 7.2 0 1 0 0 4')
@@ -792,23 +798,17 @@ var PaperMindWorkspace = {
     check.setAttribute('aria-label', check.title)
     const flag = el('span', null, tools, 'pmw-release')
     flag.setAttribute('role', 'status')
-    const install = button(tools, '', async () => {
-      if (!offer || install.disabled) return
-      check.disabled = install.disabled = true
-      install.textContent = '更新中…'
+    const manage = button(tools, '在 Zotero 中更新', () => {
       try {
-        await PaperMind.installRelease(offer)
-        version.textContent = 'v' + offer.version
-        message.textContent = '已更新。重新打开设置即可查看新版本。'
-      } catch { message.textContent = '更新未完成，请重新检查或查看更新日志。' }
-      finally {
-        offer = null
-        install.hidden = true
-        check.disabled = install.disabled = false
+        PaperMind.openPluginManager(win)
+        message.textContent = instructions
+      } catch {
+        message.textContent = '请打开 Zotero 的「工具 → 插件」，在齿轮菜单中选择「检查更新」。'
       }
     })
-    install.hidden = true
-    install.className = 'pmw-primary'
+    manage.hidden = true
+    manage.className = 'pmw-primary'
+    manage.title = '打开 Zotero 插件管理器'
     button(tools, '更新日志', () => Zotero.launchURL(PaperMind.repository + '/releases')).className = 'pmw-link'
     const sync = async enabled => {
       auto.disabled = true
